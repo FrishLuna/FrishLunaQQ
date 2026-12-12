@@ -115,7 +115,15 @@
     if (el.textElement && typeof el.textElement.content === 'string') {
       var t = el.textElement
       if (Number(t.atType) > 0) {
-        return { type: 'at', data: { qq: Number(t.atType) === 2 ? 'all' : String(t.atNtUid || t.atUid || '') } }
+        var _atUid = String(t.atUid != null ? t.atUid : (t.uin != null ? t.uin : ''))
+        var _atNt = String(t.atNtUid != null ? t.atNtUid : (t.uid != null ? t.uid : ''))
+        var _disp = String(t.content || '').replace(/^@/, '')
+        var _isAll = _atUid === 'all' || _atNt === 'all' || String(t.content || '').indexOf('@全体成员') >= 0
+        if (_isAll) return { type: 'at', data: { qq: 'all', display: _disp || undefined } }
+        /* [AT-QQ-1212] 原来优先发 atNtUid（u_xxx 内部号）且把 atType=2 当成 @全体，
+           下游判断 at.qq === 本号 QQ 永远不成立 → 群里 @ 机器人一律不响应。atUid 才是真 QQ 号。 */
+        var _qq = /^\d{5,12}$/.test(_atUid) ? _atUid : (/^\d{5,12}$/.test(_atNt) ? _atNt : '')
+        return { type: 'at', data: { qq: _qq || _atNt || _atUid, uid: _atNt || undefined, display: _disp || undefined } }
       }
       return { type: 'text', data: { text: t.content } }
     }
