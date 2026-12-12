@@ -38,6 +38,17 @@
 #include <sched.h>
 #include <sys/syscall.h>
 #include <dirent.h>
+
+/* [GLIBC-COMPAT] 自带十进制解析：glibc 2.38 起 atoi 被编译成 __isoc23_strtol，
+ * 注入到 2.36 容器里会因找不到符号而加载失败。此处不依赖 libc。 */
+static int fl_atoi(const char *s) {
+  int v = 0, neg = 0;
+  if (!s) return 0;
+  while (*s == ' ' || *s == '\t') s++;
+  if (*s == '-') { neg = 1; s++; } else if (*s == '+') { s++; }
+  while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; }
+  return neg ? -v : v;
+}
 #include <signal.h>
 
 /* ---------------- N-API 最小声明 ---------------- */
@@ -362,7 +373,7 @@ static void cleanup_stale_sockets (void) {
   while ((de = readdir(d)) != NULL) {
     const char *nm = de->d_name;
     if (strncmp(nm, "frishluna-", 10) != 0) continue;
-    int pid = atoi(nm + 10);
+    int pid = fl_atoi(nm + 10);
     if (pid <= 0 || pid == self) continue;
     if (kill(pid, 0) != 0 && errno == ESRCH) {
       char p[PATH_MAX + 300];
@@ -407,9 +418,19 @@ static void resolve_runtime (void) {
  * 光看命令行不够——QQ 启动早期会拉起几个既没有 --type= 、可执行文件又是 qq 的短命进程，
  * 它们建完 socket 就退出，socket 就变成死节点。用锁文件记第一个成功占位的 pid，
  * 后来者发现持有者还活着就让位；持有者死了（supervisor 重启主进程）才由新进程接管。 */
+/* [MULTI-HOME-1213] 占位锁按 HOME 区分：容器里一个 runtime 目录跑两个 QQ 号时，
+ * 后面那个号会看到「主进程还活着」而永久让位，一个 socket 都不建。 */
+static unsigned fl_hash_home (void) {
+  const char *h = getenv("HOME");
+  unsigned v = 5381u;
+  if (!h) h = "";
+  while (*h) v = v * 33u + (unsigned char)(*h++);
+  return v;
+}
+
 static int claim_host_slot (void) {
   char lp[PATH_MAX + 64];
-  snprintf(lp, sizeof(lp), "%s/frishluna-owner.pid", g_runtime);
+  snprintf(lp, sizeof(lp), "%s/frishluna-owner-%08x.pid", g_runtime, fl_hash_home());
 
   for (int attempt = 0; attempt < 2; attempt++) {
     int fd = open(lp, O_CREAT | O_EXCL | O_WRONLY, 0600);
@@ -426,7 +447,7 @@ static int claim_host_slot (void) {
     memset(b, 0, sizeof(b));
     ssize_t n = read(ofd, b, sizeof(b) - 1);
     close(ofd);
-    int holder = (n > 0) ? atoi(b) : 0;
+    int holder = (n > 0) ? fl_atoi(b) : 0;
     if (holder > 0 && kill(holder, 0) == 0) return 0; /* 主进程还在，让位 */
     unlink(lp); /* 持有者已死，清掉重抢 */
   }
