@@ -758,7 +758,23 @@ function elemsToSegments (elements) {
       const rawUrl = String(pic.originImageUrl ?? '')
       const imgUrl = rawUrl.startsWith('/') ? 'https://multimedia.nt.qq.com.cn' + rawUrl : rawUrl
       out.push({ type: 'image', data: { file: String(pic.fileName ?? pic.fileUuid ?? ''), url: imgUrl, file_size: num(pic.fileSize), width: num(pic.picWidth), height: num(pic.picHeight) } })
-    } else if (e.videoElement) out.push({ type: 'video', data: { file: String(e.videoElement.fileName ?? ''), file_size: num(e.videoElement.fileSize) } })
+    } else if (e.videoElement) {
+      /* 视频元素没有 url：file 用本地路径/文件名兜底，file_id 给 fileUuid 供 get_file(msg_id) 取址 */
+      const v = e.videoElement
+      const vurl = /^(https?:|\/download)/.test(String(v.url || '')) ? String(v.url) : ''
+      const vlocal = String(v.filePath || v.sourcePath || '')
+      out.push({
+        type: 'video',
+        data: {
+          file: vurl || String(v.fileName ?? '') || vlocal,
+          path: vlocal,
+          file_id: String(v.fileUuid ?? ''),
+          md5: String(v.videoMd5 || v.md5HexStr || ''),
+          file_size: num(v.fileSize),
+          duration: num(v.fileTime)
+        }
+      })
+    }
     else if (e.pttElement) out.push({ type: 'record', data: { file: String(e.pttElement.fileName ?? ''), file_size: num(e.pttElement.fileSize) } })
     else if (e.fileElement) out.push({ type: 'file', data: { file: String(e.fileElement.fileName ?? ''), file_size: num(e.fileElement.fileSize) } })
     else if (e.replyElement) {

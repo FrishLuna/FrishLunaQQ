@@ -984,7 +984,8 @@ export async function mediaRkey (args) {
 
 export async function mediaGet (args) {
   const kind = String(args?.kind || 'image')
-  if (!args || (!String(args.file || '') && !String(args.url || ''))) return { ok: false, msg: '请提供文件路径或下载链接' }
+  /* 只给消息 ID 也要能取：媒体元素（尤其语音/视频）本来就没有 url，靠 msg_id 反查 */
+  if (!args || (!String(args.file || '') && !String(args.url || '') && !String(args.msg_id || ''))) return { ok: false, msg: '请提供消息 ID，或文件路径 / 下载链接' }
   const t0 = Date.now()
   try {
     const mod = await import('./media-dl.js')

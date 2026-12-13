@@ -119,7 +119,25 @@ function kernelElementToSegment (el, deps) {
     const p = el.pttElement
     return { type: 'record', data: { file: p.url || '', file_uuid: p.fileUuid || undefined, md5: p.md5HexStr || undefined } }
   }
-  if (el.videoElement) return { type: 'video', data: { file: el.videoElement.url || '' } }
+  if (el.videoElement) {
+    /* NT 视频元素没有 url 字段（实测 filePath/fileName/videoMd5/fileUuid/fileSize/fileTime），
+       只读 url 会报空串；file 依次回落 url → 本地路径 → 文件名，下游至少能用 message_id 取 */
+    const v = el.videoElement
+    /* url 字段有时被服务端填成文件名，不是真地址：只有 http(s)//download 才算 */
+    const vurl = /^(https?:|\/download)/.test(String(v.url || '')) ? String(v.url) : ''
+    const vlocal = String(v.filePath || v.sourcePath || '')
+    const data = {
+      file: vurl || String(v.fileName || '') || vlocal,
+      file_size: Number(v.fileSize) || 0,
+      file_id: String(v.fileUuid || ''),
+      md5: String(v.videoMd5 || v.md5HexStr || '')
+    }
+    if (vurl) data.url = vurl
+    if (vlocal) data.path = vlocal
+    const dur = Number(v.fileTime) || 0
+    if (dur) data.duration = dur
+    return { type: 'video', data }
+  }
   if (el.fileElement) {
     const f = el.fileElement
     return { type: 'file', data: { file_id: String(f.fileId ?? ''), name: f.fileName || '' } }

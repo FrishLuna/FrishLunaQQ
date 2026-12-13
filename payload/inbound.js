@@ -145,7 +145,25 @@
         }
       }
     }
-    if (el.videoElement) return { type: 'video', data: { file: el.videoElement.url || '', url: el.videoElement.url || '' } }
+    if (el.videoElement) {
+      var vd = el.videoElement
+      var vurl = /^(https?:|\/download)/.test(String(vd.url || '')) ? String(vd.url) : ''
+      var vlocal = String(vd.filePath || vd.sourcePath || '')
+      /* NT 视频元素没有 url 字段（实测只有 filePath/fileName/videoMd5/fileUuid），
+         以前只读 url 上报得到空串，下游拿不到任何可取的东西 */
+      return {
+        type: 'video',
+        data: {
+          file: vurl || String(vd.fileName || '') || vlocal,
+          url: vurl,
+          path: vlocal,
+          file_id: String(vd.fileUuid || ''),
+          md5: String(vd.videoMd5 || vd.md5HexStr || ''),
+          file_size: Number(vd.fileSize) || 0,
+          duration: Number(vd.fileTime) || 0
+        }
+      }
+    }
     if (el.faceElement) {
       var fe = el.faceElement
       var ftxt = String(fe.faceText || '')

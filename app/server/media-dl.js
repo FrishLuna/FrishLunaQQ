@@ -375,9 +375,12 @@ export function extractMedia (elements, kind) {
       const vf = (p.type && Number(p.type.voiceFormat)) || Number(p.voiceFormat) || Number(p.formatType) || 0
       return { url: p.url || '', fileUuid: p.fileUuid || p.fileId || '', sourcePath: p.sourcePath || p.filePath || '', md5: p.md5HexStr || p.fileMd5 || p.fileHash || '', name: p.fileName || '', size: Number(p.fileSize) || 0, duration: Number(p.time) || Number(p.duration) || 0, voiceFormat: vf, formatType: vf, storeID: p.storeID }
     }
-    if (kind === 'video' && e.videoElement) {
+    if ((kind === 'video' || kind === 'file') && e.videoElement) {
       const p = e.videoElement
-      return { url: p.url || p.originImageUrl || '', fileUuid: p.fileUuid || '', sourcePath: p.sourcePath || p.filePath || '', md5: p.md5HexStr || p.fileMd5 || '', name: p.fileName || '', size: Number(p.fileSize) || 0, videoFormat: p.videoFormat, storeID: p.storeID }
+      /* 视频的 md5 字段是 videoMd5（实测），不是 pic 族的 md5HexStr：取错会让 NTV2 请求 fileHash 为空 */
+      /* url 可能是服务端塞进来的文件名，不是真地址：只认真 http(s) 或 /download */
+      const vu = /^(https?:|\/download)/.test(String(p.url || '')) ? String(p.url) : ''
+      return { kind: 'video', url: vu, fileUuid: p.fileUuid || '', sourcePath: p.sourcePath || p.filePath || '', md5: p.videoMd5 || p.md5HexStr || p.fileMd5 || p.originVideoMd5 || '', name: p.fileName || '', size: Number(p.fileSize) || 0, duration: Number(p.fileTime) || 0, videoFormat: p.videoFormat, storeID: p.storeID }
     }
     if (kind === 'file' && e.fileElement) {
       const p = e.fileElement
@@ -405,13 +408,15 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
     const m = extractMedia(typeof els === 'string' ? JSON.parse(els) : els, kind)
     if (!m) throw new Error('消息里没有 ' + kind + ' 元素')
     meta = m
+    /* get_file 拿到的消息里可能是视频：元素实际类型决定取址方式，不能被 action 名钉死 */
+    const ekind = m.kind || kind
     /* 本地已落盘且允许本地读取时不再取直链：网络失败不该把本地缓存一起挡掉 */
     const canLocal = !no_local && meta.sourcePath && fs.existsSync(meta.sourcePath)
     if (!canLocal) {
       /* 语音/视频：URL 优先级 = 元素自带 url > NTV2 四命令现取直链 > fileUuid 拼 appid（图片同族才有效） */
       if (meta.url) {
         raw = meta.url
-      } else if (kind === 'record' || kind === 'video') {
+      } else if (ekind === 'record' || ekind === 'video') {
         try {
           /* c2c 场景块的 uid 字段不能恒空：私聊取直链必须带对方 uid（以前恒传 ''，
              群聊验过、私聊这条路等于没通过）。解析不到维持空串，行为不比之前差 */
@@ -419,7 +424,7 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
           if (!isGroup && user_id) {
             try { const rr = uidmap.resolve(String(user_id)); if (rr && rr.ok) peerUid = rr.uid } catch { /* 保持空 */ }
           }
-          const ntv = await ntv2UrlFor(meta, { kind, isGroup, groupUin: group_id, selfUid: peerUid })
+          const ntv = await ntv2UrlFor(meta, { kind: ekind, isGroup, groupUin: group_id, selfUid: peerUid })
           meta.signedUrl = ntv.url
           raw = ntv.url
           NTV2_LAST = ''
@@ -427,7 +432,7 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
           NTV2_LAST = String(e.message || e)
           /* 1406/1407 是图片族 appid，语音/视频拿去拼会被回 appid is not match，
              拿它兜底只会把真实原因（元素缺 md5/fileUuid）盖掉 */
-          if (kind !== 'image') throw new Error('NTV2 取直链失败（' + kind + '）：' + NTV2_LAST)
+          if (ekind !== 'image') throw new Error('NTV2 取直链失败（' + ekind + '）：' + NTV2_LAST)
           if (!meta.fileUuid) throw new Error('NTV2 取直链失败：' + NTV2_LAST)
           raw = '/download?appid=' + (isGroup ? 1407 : 1406) + '&fileid=' + encodeURIComponent(meta.fileUuid)
         }
@@ -436,6 +441,7 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
         raw = m.url || (m.fileUuid ? '/download?appid=' + (isGroup ? 1407 : 1406) + '&fileid=' + encodeURIComponent(m.fileUuid) : '') || m.sourcePath
       }
     }
+    if (!meta.kind) meta.kind = ekind
   } else if (raw && !looksUrl(raw)) {
     throw new Error('file 参数不是 URL/path 形态（' + raw.slice(0, 60) + '），请改传消息里 image/record 段的 url 字段，或同时传 msg_id')
   }
@@ -455,9 +461,10 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
   }
 
   const signed = await signUrl(raw, { kind, isGroup })
+  const effKind = meta.kind || kind
   /* 语音不一定 .amr（silk 常见），ext 算不准就让 downloadTo 按 kind 走 */
-  const ext = kind === 'record' && /\.amr$/i.test(meta.name || '') ? 'amr'
-    : (kind === 'video' ? 'mp4' : undefined)
+  const ext = effKind === 'record' && /\.amr$/i.test(meta.name || '') ? 'amr'
+    : (effKind === 'video' ? 'mp4' : undefined)
   const d = await downloadTo(signed, { name: meta.md5 || undefined, ext, kind })
   return { file: d.path, url: signed, file_size: d.size, via: 'cdn', md5: meta.md5, file_name: meta.name }
 }

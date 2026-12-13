@@ -368,7 +368,17 @@ function inboundElements (ev, text) {
         out.push({ elementType: 4, pttElement: { url: String(d.url || d.file || ''), fileUuid: String(d.file_uuid || ''), md5HexStr: String(d.md5 || ''), duration: Number(d.duration) || 0, fileSize: Number(d.size) || 0 } })
         break
       case 'video':
-        out.push({ elementType: 5, videoElement: { url: String(d.url || d.file || '') } })
+        /* 真实视频元素没有 url（filePath/fileName/videoMd5/fileUuid），
+           伪元素要把这些一起带回去，否则上报事件只剩文件名 */
+        out.push({ elementType: 5, videoElement: {
+          url: /^(https?:|\/download)/.test(String(d.url || '')) ? String(d.url) : '',
+          filePath: String(d.path || ''),
+          fileName: String(d.file || ''),
+          fileUuid: String(d.file_id || ''),
+          videoMd5: String(d.md5 || ''),
+          fileSize: Number(d.file_size) || 0,
+          fileTime: Number(d.duration) || 0
+        } })
         break
       case 'face':
         out.push({ elementType: 6, faceElement: { faceIndex: Number(d.id) || 0, faceId: Number(d.id) || 0, faceType: 1, faceText: '' } })
