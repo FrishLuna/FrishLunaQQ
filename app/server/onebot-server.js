@@ -1017,6 +1017,41 @@ async function receiptViaHistory (groupId, md5, maxTries) {
   return null
 }
 
+/** 视频/语音发送回执只带 seq（视频）或 md5（语音），没有内核 msgId，
+ *  客户端拿到的 message_id 恒 undefined，get_msg/delete_msg/引用整条链断掉。
+ *  这里按这两个线索回读最近历史，命中就把内核 msgId 塞进回执，
+ *  余下交给调用方的统一 int32 注册逻辑（不在这里另做一遍映射）。 */
+async function fillMediaReceipt (data, params) {
+  if (!data || typeof data !== 'object' || data.message_id !== undefined) return data
+  const isGroup = params && params.group_id !== undefined && params.group_id !== null
+  const peer = String((params && (params.group_id ?? params.user_id)) ?? '')
+  const seq = num(data.seq)
+  const md5 = data.md5 ? String(data.md5).toLowerCase() : ''
+  if (!peer || (!seq && !md5)) return data
+  const self = String(kernel.getSelfId() || '')
+  for (let i = 0; i < 5; i++) {
+    let arr = null
+    try {
+      const r = await kernel.call(isGroup ? 'get_group_msg_history' : 'get_friend_msg_history',
+        isGroup ? { group_id: peer, count: 8 } : { user_id: peer, count: 8 }, 15000)
+      if (r.ok) { try { arr = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { arr = null } }
+    } catch { arr = null }
+    if (Array.isArray(arr)) {
+      const mine = self ? arr.filter((m) => num(m.uin) === num(self)) : arr
+      for (let k = mine.length - 1; k >= 0; k--) {
+        let hit = seq && num(mine[k].msgSeq) === seq
+        if (!hit && md5) {
+          const els = typeof mine[k].elements === 'string' ? mine[k].elements : JSON.stringify(mine[k].elements || [])
+          hit = String(els).toLowerCase().includes(md5)
+        }
+        if (hit) return { ...data, message_id: String(mine[k].msgId) }
+      }
+    }
+    await new Promise((res) => setTimeout(res, 1200))
+  }
+  return data
+}
+
 async function handleAction (action, params, echo) {
   /* OneBot 允许用 self_id 指定目标账号：专用分支不走通用 translate，
      这里把整个请求绑定到该账号，避免「指定 B 却操作了 A」 */
@@ -2427,6 +2462,7 @@ async function handleActionInner (action, params, echo) {
       // 发送类把 int32 message_id 与 raw 回显都给出去。
       // payload 能带真内核 msgId（getLatestDbMsgs 回读），
       // 顺手注册进映射表，客户端拿 message_id 就能直接 delete_msg。
+      data = await fillMediaReceipt(data, params)
       data = typeof data === 'object' && data && data.message_id !== undefined ? data : { message_id: undefined, raw: data }
       if (data && data.message_id && /^\d{15,}$/.test(String(data.message_id))) {
         try {
