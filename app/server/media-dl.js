@@ -238,7 +238,7 @@ function kindOf (url, ext) {
 
 /** 下载到本地。url 已签名或无需签名；name 可选（缺省按内容 md5 命名）。
  *  kind 只在 rkey 失效重签时用到，调用方知道类型就传，省得瞎猜。 */
-export async function downloadTo (signedUrl, { name, ext, kind } = {}) {
+export async function downloadTo (signedUrl, { name, ext, kind, isGroup = true } = {}) {
   fs.mkdirSync(MEDIA_DIR, { recursive: true })
   let lastErr = null
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -259,7 +259,7 @@ export async function downloadTo (signedUrl, { name, ext, kind } = {}) {
       if (mayBeRkey) {
         try {
           await rkey(true)
-          signedUrl = await signUrl(signedUrl.split('&rkey=')[0].split('?rkey=')[0], { kind: kind || kindOf(signedUrl, ext), isGroup: true })
+          signedUrl = await signUrl(signedUrl.split('&rkey=')[0].split('?rkey=')[0], { kind: kind || kindOf(signedUrl, ext), isGroup })
         } catch (e) {
           throw new Error(`HTTP ${res.status}（刷新媒体凭据也失败：${e && e.message ? e.message : e}）`)
         }
@@ -393,10 +393,14 @@ export function extractMedia (elements, kind) {
 /** get_image / get_record / get_file 主入口。
  *  src: { file, url, msg_id?, group_id?, kind, isGroup? }
  *  file/url 传 originImageUrl 相对路径或完整 URL；msg_id 用于反查元素（语音/视频必需）。 */
-export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = 'image', isGroup = true, no_local = false } = {}) {
+export async function getMedia ({ file, url, msg_id, group_id, user_id, file_id, kind = 'image', isGroup = true, no_local = false } = {}) {
   let raw = String(url || file || '')
   let meta = { url: raw, sourcePath: '', md5: '', name: '', size: 0 }
   const looksUrl = (t) => /^https?:/.test(t) || t.startsWith('/download')
+  /* OneBot v11 的 get_file/get_image/get_record 标准入参是 file_id：
+     它只是文件 UUID，没有 md5，视频/语音的直链必须靠元素里的 md5 现签，所以要配 msg_id；
+     图片族可以直接拿 fileid 拼 /download，单独给也能取 */
+  const wantUuid = String(file_id ?? '').trim()
 
   /* 反查条件：给了 msg_id 且没有可直连的 URL。以前还要求先给一个非 URL 的 file，
      只传 message_id 的调用会直接掉到「没有可下载的 URL」 */
@@ -442,8 +446,15 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
       }
     }
     if (!meta.kind) meta.kind = ekind
+  } else if (!raw && wantUuid) {
+    /* 只给 file_id（图片族可拼 /download 现签）；视频/语音缺 md5 拼不出直链，直接说清楚 */
+    if (kind !== 'image') {
+      throw new Error('file_id 单独取不到' + kind + '：直链要拿元素里的 md5 现签，请同时传 message_id（事件里的 message_id，不是 file_id）')
+    }
+    meta = { url: '', sourcePath: '', md5: '', name: '', size: 0, fileUuid: wantUuid, storeID: 1 }
+    raw = '/download?appid=' + (isGroup ? 1407 : 1406) + '&fileid=' + encodeURIComponent(wantUuid)
   } else if (raw && !looksUrl(raw)) {
-    throw new Error('file 参数不是 URL/path 形态（' + raw.slice(0, 60) + '），请改传消息里 image/record 段的 url 字段，或同时传 msg_id')
+    throw new Error('file 参数不是 URL/path 形态（' + raw.slice(0, 60) + '），请改传消息里对应段的 url 字段、单独传 file_id（图片），或同时传 msg_id')
   }
   const hasLocal = !no_local && meta.sourcePath && fs.existsSync(meta.sourcePath)
   if (!raw && !hasLocal) throw new Error('没有可下载的 URL（元素缺 url 且无 fileUuid 可拼）')
@@ -455,17 +466,19 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, kind = '
     const fp = path.join(MEDIA_DIR, fname)
     fs.copyFileSync(meta.sourcePath, fp)
     const signed = raw
-      ? (raw.startsWith('/download') ? await signUrl(raw, { kind, isGroup }) : (urlNeedsRkey(raw) ? await signUrl(raw, { kind, isGroup }) : raw))
+      ? (raw.startsWith('/download') ? await signUrl(raw, { kind: meta.kind || kind, isGroup }) : (urlNeedsRkey(raw) ? await signUrl(raw, { kind: meta.kind || kind, isGroup }) : raw))
       : ''
     return { file: fp, url: signed, file_size: fs.statSync(fp).size, via: 'local' }
   }
 
-  const signed = await signUrl(raw, { kind, isGroup })
   const effKind = meta.kind || kind
+  /* 签名/重签都按元素真实类型走：get_file 拿到视频时 kind 还是 'file'，
+     用它会签成图片族 rkey，rkey 一过期就永远刷不回来 */
+  const signed = await signUrl(raw, { kind: effKind, isGroup })
   /* 语音不一定 .amr（silk 常见），ext 算不准就让 downloadTo 按 kind 走 */
   const ext = effKind === 'record' && /\.amr$/i.test(meta.name || '') ? 'amr'
     : (effKind === 'video' ? 'mp4' : undefined)
-  const d = await downloadTo(signed, { name: meta.md5 || undefined, ext, kind })
+  const d = await downloadTo(signed, { name: meta.md5 || undefined, ext, kind: effKind, isGroup })
   return { file: d.path, url: signed, file_size: d.size, via: 'cdn', md5: meta.md5, file_name: meta.name }
 }
 

@@ -221,6 +221,9 @@ function translate (action, params) {
           else if (t === 'dice') segs.push({ type: 'dice' })
           else if (t === 'rps') segs.push({ type: 'rps' })
           else if (t === 'image') segs.push({ type: 'image', path: String(d.file ?? d.path ?? ''), summary: d.summary })
+          /* 视频/语音：走各自的上传通道（NTV2 双子文件 / silk），只能本地文件 */
+          else if (t === 'video') segs.push({ type: 'video', path: String(d.path ?? d.file ?? ''), name: String(d.name || '') })
+          else if (t === 'record' || t === 'voice') segs.push({ type: 'record', path: String(d.path ?? d.file ?? ''), duration: Number(d.duration) || 1 })
           else if (t === 'reply') {
             /* id 两种口径：v11 data.id，v12 data.message_id */
             const rid = d.id ?? d.message_id
@@ -271,6 +274,41 @@ function translate (action, params) {
           else throw new Error(`不支持的消息段：${t}`)
         }
         const repSeg = segs.find((s) => s.type === 'reply') || null
+        /* 视频/语音段：上传通道与富消息不是一条路（NTV2 双子文件 / silk 转码），只能单发 */
+        const aMedia = segs.find((s) => s.type === 'video' || s.type === 'record')
+        if (aMedia) {
+          const others = segs.filter((s) => s !== aMedia && !(s.type === 'text' && !s.text))
+          if (others.length) throw new Error('视频/语音段只能单独发送，不能和文字/图片/@/引用混排，请分两条发送')
+          const f = String(aMedia.path || '')
+          if (!f) throw new Error((aMedia.type === 'video' ? '视频' : '语音') + '段缺少本地文件：把 file 填成本机路径')
+          if (/^https?:/i.test(f)) {
+            throw new Error('视频/语音段不支持 http 直链：先用 get_file（传 message_id）把文件下到本地，再把本地路径放进 file')
+          }
+          if (aMedia.type === 'video') {
+            if (blockedHit(p)) throw new Error(`群 ${p.group_id} 已在禁止发送名单中，消息未发送`)
+            return {
+              name: 'sendVideo',
+              args: {
+                type: isGroup ? 'group' : 'private',
+                id: p.group_id ?? p.user_id,
+                path: f,
+                name: aMedia.name || '',
+                peerUid: isGroup ? '' : (peer.peerUid || '')
+              }
+            }
+          }
+          return {
+            name: 'sendRecord',
+            args: {
+              type: isGroup ? 'group' : 'private',
+              id: p.group_id ?? p.user_id,
+              file: f,
+              duration: Number(aMedia.duration) || 1,
+              peerUid: isGroup ? '' : (peer.peerUid || ''),
+              voiceFormat: 1
+            }
+          }
+        }
         if (fwdNodes.length) {
           const others = segs.filter((s) => s.type !== 'reply' && !(s.type === 'text' && !s.text))
           if (others.length) throw new Error('合并转发段只能和文字同发，不能和图片/@/表情混排')

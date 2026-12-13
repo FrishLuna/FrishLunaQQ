@@ -1311,9 +1311,10 @@ async function handleActionInner (action, params, echo) {
         file: params.file,
         url: params.url ?? params.file_url,
         msg_id: params.msg_id ?? params.message_id,
+        file_id: params.file_id ?? params.file_uuid,
         group_id: params.group_id,
         kind,
-        isGroup: params.group_id !== undefined || params.is_group !== false,
+        isGroup: params.group_id != null || (params.user_id == null && params.is_group !== false),
         no_local: !!params.no_local
       })
       return base('ok', 0, r, '')

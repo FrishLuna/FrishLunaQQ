@@ -989,7 +989,7 @@ export async function mediaGet (args) {
   const t0 = Date.now()
   try {
     const mod = await import('./media-dl.js')
-    const r = await mod.getMedia({ file: args.file, url: args.url, msg_id: args.msg_id, group_id: args.group_id, user_id: args.user_id, kind, isGroup: args.is_group !== false })
+    const r = await mod.getMedia({ file: args.file, url: args.url, msg_id: args.msg_id, file_id: args.file_id, group_id: args.group_id, user_id: args.user_id, kind, isGroup: args.is_group !== false })
     return { ok: true, op: 'media_get', human: `下载${kind}到本地`, data: r, ms: Date.now() - t0 }
   } catch (e) {
     return { ok: false, op: 'media_get', human: `下载${kind}`, msg: String(e.message || e), ms: Date.now() - t0 }
