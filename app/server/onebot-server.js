@@ -16,6 +16,7 @@ import * as collection from './collection.js'
 import * as pushHook from './push-webhook.js'
 import * as groupNotice from './group-notice.js'
 import { normalizeRole } from './protocol/onebot11.js'
+import * as ob12 from './protocol/onebot12.js'
 
 export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 11 事件
 
@@ -34,6 +35,8 @@ let httpSrv = null // 旧版单端口监听（兼容保留，新的走 listeners
 let httpPort = 0 // 旧版单端口（兼容保留）
 let wsClients = new Set() // {sock, buf, alive}
 let token = '' // 统一令牌（各连接没单独填时兜底）
+/* 事件推送格式：v11（默认）/ v12 / both；单条连接可用自己的 format 覆盖 */
+let eventFormat = 'v11'
 let revUrls = [] // 旧版反向 WS 原始行（兼容保留）
 let postUrls = [] // 旧版 HTTP 上报原始行（兼容保留）
 let postTargets = [] // 解析后的上报目标 [{url, token, qToken}]
@@ -2408,47 +2411,72 @@ function parseEntry (line) {
   return { url: m[1], token: m[2] || '' }
 }
 
-function postEv (target, body) {
+/** 同一条事件按目标格式展开：v11 原样、v12 转换、both 两帧 */
+function framesFor (ev, fmt) {
+  if (fmt === 'v12') {
+    const v = ob12.toEvent(ev)
+    return v ? [v] : []
+  }
+  if (fmt === 'both') {
+    const v = ob12.toEvent(ev)
+    return v ? [ev, v] : [ev]
+  }
+  return [ev]
+}
+
+function postEv (target, ev) {
   const url = target.url
   let u
   try { u = new URL(url) } catch { return }
   const isHttps = u.protocol === 'https:'
   const mod = isHttps ? https : http
-  const payload = Buffer.from(JSON.stringify(body), 'utf8')
-  const headers = { 'Content-Type': 'application/json', 'Content-Length': payload.length }
+  const headers = { 'Content-Type': 'application/json' }
   const t = target.token || target.qToken || token
   if (t) headers.Authorization = 'Bearer ' + t
   const maskUrl = () => url.replace(/access_token=[^&]+/, 'access_token=***')
-  const req = mod.request({
-    hostname: u.hostname,
-    port: Number(u.port) || (isHttps ? 443 : 80),
-    path: (u.pathname || '/') + (u.search || ''),
-    method: 'POST',
-    headers,
-    timeout: 5000
-  }, (res) => {
-    res.resume()
-    if (res.statusCode && res.statusCode >= 400) {
-      const n = bumpPostTries(url)
-      if (n <= 2 || n % 20 === 0) bus.warn('onebot', `事件上报收到 HTTP ${res.statusCode} ${maskUrl()}（第 ${n} 次）`)
-    } else postTries.delete(url)
-  })
-  req.on('timeout', () => { req.destroy(new Error('timeout')) })
-  req.on('error', (e) => {
-    const n = bumpPostTries(url)
-    /* 上报地址暂时没开（外部程序没起）很常见：第 1 次警告，之后每 20 次留一条 */
-    if (n === 1 || n % 20 === 0) bus.warn('onebot', `事件上报失败 ${maskUrl()}（第 ${n} 次）: ${e.code || e.message || e}`)
-  })
-  req.end(payload)
+  const sendOne = (body, primary) => {
+    const payload = Buffer.from(JSON.stringify(body), 'utf8')
+    const req = mod.request({
+      hostname: u.hostname,
+      port: Number(u.port) || (isHttps ? 443 : 80),
+      path: (u.pathname || '/') + (u.search || ''),
+      method: 'POST',
+      headers: { ...headers, 'Content-Length': payload.length },
+      timeout: 5000
+    }, (res) => {
+      res.resume()
+      if (res.statusCode && res.statusCode >= 400) {
+        const n = primary ? bumpPostTries(url) : 0
+        if (n && (n <= 2 || n % 20 === 0)) bus.warn('onebot', `事件上报收到 HTTP ${res.statusCode} ${maskUrl()}（第 ${n} 次）`)
+      } else if (primary) postTries.delete(url)
+    })
+    req.on('timeout', () => { req.destroy(new Error('timeout')) })
+    req.on('error', (e) => {
+      /* 同址两帧（both）只记一次，避免计数翻倍 */
+      const n = primary ? bumpPostTries(url) : 0
+      if (n && (n === 1 || n % 20 === 0)) bus.warn('onebot', `事件上报失败 ${maskUrl()}（第 ${n} 次）: ${e.code || e.message || e}`)
+    })
+    req.end(payload)
+  }
+  const frames = framesFor(ev, target.format || eventFormat)
+  frames.forEach((body, i) => sendOne(body, i === 0))
 }
 
 function broadcast (ev) {
-  const line = JSON.stringify(ev)
+  const cache = new Map()
+  const frames = (fmt) => {
+    if (!cache.has(fmt)) cache.set(fmt, framesFor(ev, fmt))
+    return cache.get(fmt)
+  }
   for (const c of wsClients) {
-    try { c.sock.write(wsFrame(line)) } catch { /* 写失败由 close 统一清理 */ }
+    for (const f of frames(c.format || eventFormat)) {
+      try { c.sock.write(wsFrame(JSON.stringify(f))) } catch { /* 写失败由 close 统一清理 */ }
+    }
   }
   for (const w of revSocks) {
-    try { if (w.readyState === 1) w.send(line) } catch { /* 断线由重连逻辑处理 */ }
+    for (const f of frames(w.format || eventFormat)) {
+      try { if (w.readyState === 1) w.send(JSON.stringify(f)) } catch { /* 断线由重连逻辑处理 */ }
+    }
   }
   for (const p of netHttpClients) {
     if (p.enable === false) continue
@@ -2519,7 +2547,8 @@ function upgradeHandler (entry) {
     'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
     `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
   )
-  const client = { sock, buf: Buffer.alloc(0) }
+  const ownFmt = ob12.formatFromUrl(req.url) || (entry && entry.format) || ''
+  const client = { sock, buf: Buffer.alloc(0), ownFmt, format: ownFmt || eventFormat }
   wsClients.add(client)
   sock.on('data', (c) => {
     /* 监听重建时被吊销的连接：即使还有残留数据也不许再发指令 */
@@ -2566,7 +2595,10 @@ function upgradeHandler (entry) {
   sock.on('error', () => {})
   sock.on('close', () => wsClients.delete(client))
   // 接入即补一条 lifecycle
-  try { sock.write(wsFrame(JSON.stringify(kernel ? lifecycleEv() : {}))) } catch {}
+  try {
+    const first = kernel ? lifecycleEv() : {}
+    for (const f of framesFor(first, client.format)) sock.write(wsFrame(JSON.stringify(f)))
+  } catch {}
   if (head && head.length) sock.emit('data', head)
   }
   return handler
@@ -2629,10 +2661,13 @@ function connectReverse (entry) {
   const auth = qToken || entryToken || token
 
   /* revSocks 里放的是一个最小 API 句柄：{ readyState, send(line), selfIdSent, url } */
+  const ownFmt = ob12.formatFromUrl(urlStr) || ob12.resolveFormat(e.format) || ''
   const api = {
     readyState: 0,
     selfIdSent: null,
     url: urlStr,
+    ownFmt,
+    format: ownFmt || eventFormat,
     send: (line) => { if (sock && handshaken) sock.write(wsClientFrame(0x1, Buffer.from(String(line), 'utf8'))) },
     _kick: () => { if (sock) { try { sock.end() } catch {} } }
   }
@@ -2752,6 +2787,7 @@ function normalizeNetwork (n) {
     name: str(e.name) || defName,
     port: Number(e.port) || 0,
     token: str(e.token),
+    format: ob12.resolveFormat(e.format),
     enable: e.enable !== false
   })
   const client = (e, defName) => {
@@ -2762,6 +2798,7 @@ function normalizeNetwork (n) {
       url: str(e.url),
       token: str(e.token),
       qToken,
+      format: ob12.resolveFormat(e.format) || ob12.formatFromUrl(str(e.url)),
       enable: e.enable !== false
     }
   }
@@ -2919,6 +2956,7 @@ function apiRequestHandler (entry) {
  */
 export async function start (opts = {}) {
   if (running) return { ok: true, httpPort }
+  eventFormat = ob12.resolveFormat(opts.eventFormat) || 'v11'
   /* 启动迁移：新矩阵是空的而旧字段有值（老配置升级场景）→ 用旧字段生成矩阵 */
   /* 矩阵分支必须把统一令牌带上：normalizeNetwork 只处理连接条目、不返回 token，
      直接拿它喂 applyNet 会把已配置的统一令牌置空，专用令牌留空的条目就此免鉴权 */
@@ -2980,6 +3018,13 @@ export function stop () {
  */
 export async function applyConfig (opts = {}) {
   if (!running) return { ok: false }
+  const wantFmt = ob12.resolveFormat(opts.eventFormat)
+  if (wantFmt) {
+    eventFormat = wantFmt
+    /* 已连上的连接如果没单独指定格式，跟着全局换：不必等对面重连 */
+    for (const c of wsClients) if (!c.ownFmt) c.format = eventFormat
+    for (const w of revSocks) if (!w.ownFmt) w.format = eventFormat
+  }
   const net = opts.network
     ? { ...normalizeNetwork(opts.network), token: String(opts.token || ''), bindHost: String(opts.bindHost || ENV_LISTEN_HOST) }
     : { ...legacyToNetwork(opts), bindHost: String(opts.bindHost || ENV_LISTEN_HOST) }
@@ -3002,12 +3047,13 @@ export function status () {
     running,
     httpPort,
     wsClients: wsClients.size,
+    eventFormat,
     network: {
       bindHost,
-      httpServers: netHttpServers.map((e) => ({ name: e.name, port: e.port, enabled: e.enable !== false, hasToken: !!(e.token || token) })),
-      wsServers: netWsServers.map((e) => ({ name: e.name, port: e.port, enabled: e.enable !== false, hasToken: !!(e.token || token) })),
-      wsClients: netWsClients.map((e) => ({ name: e.name, url: maskTok(e.url), enabled: e.enable !== false, connected: revConnected(e.url) })),
-      httpClients: netHttpClients.map((e) => ({ name: e.name, url: maskTok(e.url), enabled: e.enable !== false }))
+      httpServers: netHttpServers.map((e) => ({ name: e.name, port: e.port, enabled: e.enable !== false, hasToken: !!(e.token || token), format: e.format || '' })),
+      wsServers: netWsServers.map((e) => ({ name: e.name, port: e.port, enabled: e.enable !== false, hasToken: !!(e.token || token), format: e.format || '' })),
+      wsClients: netWsClients.map((e) => ({ name: e.name, url: maskTok(e.url), enabled: e.enable !== false, connected: revConnected(e.url), format: e.format || '' })),
+      httpClients: netHttpClients.map((e) => ({ name: e.name, url: maskTok(e.url), enabled: e.enable !== false, format: e.format || '' }))
     },
     /* 旧版字段（兼容保留） */
     reverse: netWsClients.map((e) => ({ url: maskTok(e.url), connected: revConnected(e.url) })),

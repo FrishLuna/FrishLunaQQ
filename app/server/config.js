@@ -30,6 +30,8 @@ export const DEFAULTS = {
   /** 内置 OneBot v11 协议端（onebot-server.js）：HTTP/WS 端口、令牌、反向 WS 列表 */
   obServerPort: 5760,
   obServerToken: '',
+  /** 事件推送格式：v11（默认）/ v12 / both；单条连接可在网络矩阵里各自覆盖 */
+  obEventFormat: 'v11',
   obServerReverse: [],
   obServerPost: [],
   /**

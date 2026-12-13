@@ -1930,6 +1930,9 @@
         const addr = b.kind === 'server'
           ? '<input type="number" min="1024" max="65535" data-obf="port" value="' + String(e.port || '') + '" placeholder="' + b.addrPh + '">'
           : '<input type="text" spellcheck="false" data-obf="url" value="' + String(e.url || '').replace(/"/g, '&quot;') + '" placeholder="' + b.addrPh + '">'
+        /* 每连接可单独选事件格式：v11 / v12 / both，留空跟随全局 */
+        const fmtSel = (cur) => '<select data-obf="format">' + [['', '跟随全局'], ['v11', 'OneBot 11'], ['v12', 'OneBot 12'], ['both', '两套都推']]
+          .map(([v, t]) => '<option value="' + v + '"' + (String(cur || '') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>'
         card.innerHTML =
           '<div class="ob-entry-head"><input type="text" class="ob-name" data-obf="name" value="' + String(e.name || '').replace(/"/g, '&quot;') + '" placeholder="' + b.label + '名称">' +
           '<label class="checkline ob-on"><input type="checkbox" data-obf="enable"' + (e.enable !== false ? ' checked' : '') + '><span>启用</span></label>' +
@@ -1937,6 +1940,7 @@
           '<div class="ob-entry-grid">' +
           '<label><span>' + b.addrLabel + '</span>' + addr + '</label>' +
           '<label><span>专用令牌（留空用统一令牌）</span><input type="password" spellcheck="false" autocomplete="off" data-obf="token" value="' + String(e.token || '').replace(/"/g, '&quot;') + '"></label>' +
+          '<label><span>事件格式</span>' + fmtSel(e.format) + '</label>' +
           '</div>'
         list.appendChild(card)
       })
@@ -1951,6 +1955,7 @@
       port: Number(card.querySelector('[data-obf="port"]')?.value) || 0,
       url: card.querySelector('[data-obf="url"]')?.value.trim() || '',
       token: card.querySelector('[data-obf="token"]').value.trim(),
+      format: card.querySelector('[data-obf="format"]')?.value || '',
       enable: card.querySelector('[data-obf="enable"]').checked
     }))
   }
@@ -1964,7 +1969,7 @@
         const list = $('[data-ob-list="' + key + '"]')
         if (!list) return
         const b = OB_BLOCKS.find((x) => x.key === key)
-        const empty = b.kind === 'server' ? { name: '', port: '', token: '', enable: true } : { name: '', url: '', token: '', enable: true }
+        const empty = b.kind === 'server' ? { name: '', port: '', token: '', format: '', enable: true } : { name: '', url: '', token: '', format: '', enable: true }
         const cur = readObBlock(key)
         cur.push(empty)
         renderOb({ [key]: cur, httpServers: readObBlock('httpServers'), wsServers: readObBlock('wsServers'), wsClients: readObBlock('wsClients'), httpClients: readObBlock('httpClients') })
@@ -1992,6 +1997,7 @@
     f.autoStartQQ.checked = !!cfg.autoStartQQ
     f.autoInject.checked = !!cfg.autoInject
     if (f.obServerToken) f.obServerToken.value = cfg.obServerToken || ''
+    if (f.obEventFormat) f.obEventFormat.value = cfg.obEventFormat || 'v11'
     /* 矩阵真空而旧字段有值（老配置升级）→ 前端先迁移显示，保存后落盘 */
     const legacy = migrateLegacyNet(cfg)
     const empty = (net) => !net || OB_BLOCKS.every((b) => !(net[b.key] || []).length)
@@ -2058,6 +2064,7 @@
         autoStartQQ: f.autoStartQQ.checked,
         autoInject: f.autoInject.checked,
         obServerToken: f.obServerToken ? f.obServerToken.value.trim() : '',
+        obEventFormat: f.obEventFormat ? f.obEventFormat.value : 'v11',
         obNetwork: {
           httpServers: readObBlock('httpServers'),
           httpClients: readObBlock('httpClients'),

@@ -680,6 +680,7 @@ function publicConfig (cfg) {
     theme: cfg.theme,
     obServerPort: cfg.obServerPort,
     obServerToken: cfg.obServerToken,
+    obEventFormat: cfg.obEventFormat || 'v11',
     obServerReverse: cfg.obServerReverse,
     obServerPost: cfg.obServerPost,
     obBindHost: cfg.obBindHost || '127.0.0.1',
@@ -1201,7 +1202,7 @@ function createServer () {
         if (!body) return json(res, 400, { ok: false })
         const patch = {}
         for (const k of ['port', 'qqExe', 'autoStartQQ', 'autoInject', 'cmdPrefix', 'blockedGroups', 'theme', 'host',
-          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork']) {
+          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork', 'obEventFormat']) {
           if (k in body) patch[k] = body[k]
         }
         if ('obBindHost' in patch) {
@@ -1226,7 +1227,8 @@ function createServer () {
           const n = patch.obNetwork && typeof patch.obNetwork === 'object' ? patch.obNetwork : {}
           const norm = (list, kind) => (Array.isArray(list) ? list : []).map((e) => {
             const o = e && typeof e === 'object' ? e : {}
-            const out = { name: String(o.name || '').slice(0, 40), token: String(o.token || '').trim(), enable: o.enable !== false }
+            const fmt = String(o.format || '').trim().toLowerCase()
+            const out = { name: String(o.name || '').slice(0, 40), token: String(o.token || '').trim(), format: ['v11', 'v12', 'both'].includes(fmt) ? fmt : '', enable: o.enable !== false }
             if (kind === 'server') { out.port = Number(o.port) || 0; if (!(out.port > 0 && out.port < 65536)) return null }
             else { out.url = String(o.url || '').trim(); if (!/^(wss?|https?):\/\//.test(out.url)) return null }
             return out
@@ -1243,9 +1245,9 @@ function createServer () {
         /* 协议端相关改动热应用，外部客户端（AstrBot 等）不用等面板重启。
            注意：热更新失败时配置确实已落盘，所以要报 ok:true + warn，不能假装没发生。 */
         let obWarn = ''
-        if ('obServerPort' in patch || 'obServerToken' in patch || 'obServerReverse' in patch || 'obServerPost' in patch || 'obBindHost' in patch || 'obNetwork' in patch) {
+        if ('obServerPort' in patch || 'obServerToken' in patch || 'obServerReverse' in patch || 'obServerPost' in patch || 'obBindHost' in patch || 'obNetwork' in patch || 'obEventFormat' in patch) {
           try {
-            await obServer.applyConfig({ httpPort: next.obServerPort, token: next.obServerToken, reverseUrls: next.obServerReverse, postUrls: next.obServerPost, bindHost: next.obBindHost || '127.0.0.1', network: next.obNetwork })
+            await obServer.applyConfig({ httpPort: next.obServerPort, token: next.obServerToken, reverseUrls: next.obServerReverse, postUrls: next.obServerPost, bindHost: next.obBindHost || '127.0.0.1', network: next.obNetwork, eventFormat: next.obEventFormat })
           } catch (e) {
             obWarn = String((e && e.message) || e)
             bus.warn('onebot', '对接服务重载失败: ' + obWarn)
@@ -1443,7 +1445,8 @@ async function main () {
       reverseUrls: Array.isArray(cfg.obServerReverse) ? cfg.obServerReverse : [],
       postUrls: Array.isArray(cfg.obServerPost) ? cfg.obServerPost : [],
       bindHost: cfg.obBindHost || '127.0.0.1',
-      network: cfg.obNetwork
+      network: cfg.obNetwork,
+      eventFormat: cfg.obEventFormat
     })
     bus.ok('onebot', '机器人对接服务已就绪（网络连接按下方矩阵逐个开启）' + (cfg.obServerToken ? '' : '（未设统一令牌，仅回环）'))
     pushHook.announce()

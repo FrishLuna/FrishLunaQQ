@@ -386,6 +386,14 @@
               <span>统一令牌（下面各连接没单独填令牌时用它；连接时走授权头，不落日志）</span>
               <input name="obServerToken" type="password" spellcheck="false" autocomplete="off">
             </label>
+            <label>
+              <span>事件推送格式（默认值，单条连接可各自覆盖）</span>
+              <select name="obEventFormat">
+                <option value="v11">OneBot 11</option>
+                <option value="v12">OneBot 12</option>
+                <option value="both">两套都推</option>
+              </select>
+            </label>
           </div>
           <p class="muted small" style="margin:8px 2px 0">同一种连接可以加多张卡片，各连各的客户端；保存后立即生效，不用重启。全部只监听/访问本机（127.0.0.1）。</p>
           <div class="ob-block">

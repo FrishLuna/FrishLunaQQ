@@ -1552,6 +1552,18 @@ body.no-anim *::after {
   min-width: 0;
 }
 .ob-entry input:not([type="checkbox"]):focus { border-color: var(--accent-line); }
+.ob-entry select {
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+  min-width: 0;
+}
+.ob-entry select:focus { border-color: var(--accent-line); }
 @media (max-width: 720px) { .ob-entry-grid { grid-template-columns: 1fr; } }
 
 body::before,
