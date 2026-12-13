@@ -179,8 +179,9 @@ function translate (action, params) {
           /* 两种形状都收：OneBot 的 {type,data:{...}} 和实验台的 {type,...扁平} */
           const d = (s && s.data && typeof s.data === 'object') ? s.data : (s || {})
           if (t === 'text') segs.push({ type: 'text', text: String(d.text ?? '') })
-          else if (t === 'at') {
-            const qq = String(d.qq ?? d.uin ?? '')
+          /* at 段两种口径：v11 {qq}，v12 mention {user_id} / mention_all */
+          else if (t === 'at' || t === 'mention' || t === 'mention_all') {
+            const qq = t === 'mention_all' ? 'all' : String(d.qq ?? d.uin ?? d.user_id ?? '')
             if (qq === 'all') segs.push({ type: 'at', all: true })
             else segs.push({ type: 'at', uin: Number(qq) || 0, name: d.name })
           } else if (t === 'face') segs.push({ type: 'face', id: Number(d.id) || 0, faceType: d.faceType != null ? Number(d.faceType) : undefined, faceText: d.faceText })

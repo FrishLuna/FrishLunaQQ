@@ -1007,7 +1007,14 @@ export const ACTION_ALIASES = {
   get_friends_with_category: 'get_friend_with_category',
   set_friends_category: 'set_friend_category',
   set_self_longnick: 'set_self_long_nick',
-  get_qun_album_list: 'get_group_album_list'
+  get_qun_album_list: 'get_group_album_list',
+  /* OneBot v12 口径 → v11 实现：v12 把动作名统一成 message/self_info 这套，
+     参数字段（detail_type/mention 段）在 handleActionInner 里另做适配 */
+  send_message: 'send_msg',
+  delete_message: 'delete_msg',
+  get_self_info: 'get_login_info',
+  leave_group: 'set_group_leave',
+  get_version: 'get_version_info'
 }
 
 /* [QQ-MEDIA-TIMEOUT-1205] 图片/视频/语音要经 QQ 侧上传+转码，15s 常不够（实测 176KB 图连发两次都撞 1401 超时）→ 按消息类型放宽；纯文本仍 15s，别把真故障拖成半分钟 */
@@ -1030,7 +1037,12 @@ function mediaTimeoutOf (action, params) {
 }
 
 async function handleActionInner (action, params, echo) {
+  const orig = String(action || '')
   action = ACTION_ALIASES[action] || action
+  /* v12 入参适配：send_message 用 detail_type 区分私聊/群聊（v11 是 message_type） */
+  if (action === 'send_msg' && params && params.detail_type != null && params.message_type == null) {
+    params = Object.assign({}, params, { message_type: params.detail_type })
+  }
   const base0 = (status, retcode, data, message) => ({ status, retcode, data, message, echo })
   if (OB_DIRECT[action]) {
     try {
@@ -1115,7 +1127,14 @@ async function handleActionInner (action, params, echo) {
       }
     }
     if (!uin) return base('failed', 1404, null, '尚未获取到当前登录账号信息（QQ 刚登录完成），请稍后重试')
-    return base('ok', 0, { user_id: uin, nickname: nick || 'FrishLuna' })
+    const info = { user_id: uin, nickname: nick || 'FrishLuna' }
+    /* v12 口径 get_self_info：附 user_name/user_displayname/platform（v11 字段保留） */
+    if (orig === 'get_self_info') {
+      info.user_name = info.nickname
+      info.user_displayname = ''
+      info.platform = 'qq'
+    }
+    return base('ok', 0, info)
   }
   if (action === 'get_status') {
     return base('ok', 0, { online: st.online, good: st.online, app_name: 'FrishLuna', app_version: '1.0', protocol_version: 'v11' })
@@ -1247,14 +1266,15 @@ async function handleActionInner (action, params, echo) {
   if (action === 'get_stranger_info' || action === 'get_user_info') {
     const qq = num(params.user_id ?? params.qq)
     if (!qq) return base('failed', 1400, null, '缺少 user_id')
-    if (qq === kernel.getSelfId()) return base('ok', 0, { user_id: qq, nickname: '', sex: 'unknown', age: 0 }, '')
+    /* v12 get_user_info 要求 user_name/user_remark 字段；v11 名字一并保留 */
+    if (qq === kernel.getSelfId()) return base('ok', 0, { user_id: qq, nickname: '', user_name: '', user_remark: '', sex: 'unknown', age: 0 }, '')
     const r = await kernel.call('get_friend_list', {}, 15000)
     if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
     let d = null
     try { d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { d = null }
     const hit = shapeRead('get_friend_list', d).find((f) => f.user_id === qq)
     if (!hit) return base('failed', 1404, null, `查不到 ${qq} 的资料：对方不是好友且暂无本地缓存`)
-    return base('ok', 0, { user_id: qq, nickname: hit.nickname, remark: hit.remark, sex: 'unknown', age: 0 }, '')
+    return base('ok', 0, { user_id: qq, nickname: hit.nickname, user_name: hit.nickname, remark: hit.remark, user_remark: hit.remark, sex: 'unknown', age: 0 }, '')
   }
 
   /* 媒体下载闭环（get_image/get_record/get_file/download_file） */
@@ -3043,6 +3063,8 @@ export const SUPPORTED_ACTIONS = [
   'send_group_forward_msg',
   'send_private_forward_msg',
   'send_forward_msg',
-  'get_supported_actions']
+  'get_supported_actions',
+  /* OneBot v12 口径别名（v11 名不变） */
+  'send_message', 'delete_message', 'get_self_info', 'leave_group', 'get_version']
 
 export { handleAction }
