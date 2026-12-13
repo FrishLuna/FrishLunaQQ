@@ -1022,32 +1022,41 @@ async function receiptViaHistory (groupId, md5, maxTries) {
  *  这里按这两个线索回读最近历史，命中就把内核 msgId 塞进回执，
  *  余下交给调用方的统一 int32 注册逻辑（不在这里另做一遍映射）。 */
 async function fillMediaReceipt (data, params) {
-  if (!data || typeof data !== 'object' || data.message_id !== undefined) return data
+  if (!data || typeof data !== 'object') return data
+  /* 空串等同于没拿到：payload 回 '' 是「回读失败」的明确表态，不能当有效 id 用 */
+  const got = data.message_id !== undefined && data.message_id !== null && String(data.message_id) !== ''
+  if (got) return data
   const isGroup = params && params.group_id !== undefined && params.group_id !== null
   const peer = String((params && (params.group_id ?? params.user_id)) ?? '')
+  const rand = num(data.random ?? data.msgRandom)
   const seq = num(data.seq)
   const md5 = data.md5 ? String(data.md5).toLowerCase() : ''
-  if (!peer || (!seq && !md5)) return data
-  const self = String(kernel.getSelfId() || '')
-  for (let i = 0; i < 5; i++) {
+  if (!peer || (!rand && !seq && !md5)) return data
+  const self = num(kernel.getSelfId())
+  /* payload 侧已按 random 回读过一次，这里只做两轮快速兜底，
+     别把发送回执拖成十几秒（私聊富媒体入库是分钟级，等也等不到） */
+  for (let i = 0; i < 2; i++) {
     let arr = null
     try {
       const r = await kernel.call(isGroup ? 'get_group_msg_history' : 'get_friend_msg_history',
-        isGroup ? { group_id: peer, count: 8 } : { user_id: peer, count: 8 }, 15000)
+        isGroup ? { group_id: peer, count: 12 } : { user_id: peer, count: 12 }, 15000)
       if (r.ok) { try { arr = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { arr = null } }
     } catch { arr = null }
     if (Array.isArray(arr)) {
-      const mine = self ? arr.filter((m) => num(m.uin) === num(self)) : arr
+      const mine = self ? arr.filter((m) => num(m.uin) === self) : arr
       for (let k = mine.length - 1; k >= 0; k--) {
-        let hit = seq && num(mine[k].msgSeq) === seq
-        if (!hit && md5) {
-          const els = typeof mine[k].elements === 'string' ? mine[k].elements : JSON.stringify(mine[k].elements || [])
+        const m = mine[k]
+        /* msgRandom 与发送回执的 random 同值：唯一定位；私聊 msgSeq 会重复，只作退路 */
+        let hit = rand && num(m.msgRandom) === rand
+        if (!hit && !rand && seq && num(m.msgSeq) === seq) hit = true
+        if (!hit && !rand && !seq && md5) {
+          const els = typeof m.elements === 'string' ? m.elements : JSON.stringify(m.elements || [])
           hit = String(els).toLowerCase().includes(md5)
         }
-        if (hit) return { ...data, message_id: String(mine[k].msgId) }
+        if (hit) return { ...data, message_id: String(m.msgId) }
       }
     }
-    await new Promise((res) => setTimeout(res, 1200))
+    await new Promise((res) => setTimeout(res, 1000))
   }
   return data
 }

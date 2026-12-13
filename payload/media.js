@@ -151,11 +151,15 @@
     return s.getMsgService()
   }
 
-  /* 多段消息发送回执只有 seq，撤回/引用要的是内核 msgId：
+  /* 多段消息发送回执只有 seq / random，撤回/引用要的是内核 msgId：
      发完回读本地库，取时间窗内最新一条未撤回的消息。
-     刚发完库里可能还没写，按 800ms 间隔重试几轮。 */
-  function latestSentId (peer, sinceSec, tries) {
-    var left = tries == null ? 10 : tries
+     刚发完库里可能还没写，按 800ms 间隔重试几轮。
+     rand 是发送回执里服务端回的随机数，与库内 msgRandom 同值：
+     唯一定位，比时间窗取最新一条安全（私聊 msgSeq 会重复）。 */
+  function latestSentId (peer, sinceSec, tries, rand) {
+    /* 群聊入库是秒级，多试几轮有意义；私聊富媒体落库是分钟级，等再久也等不到，
+       只留两轮别把发送回执拖住 */
+    var left = tries == null ? (peer.isGroup ? 10 : 2) : tries
     return new Promise(function (res) {
       var m
       try { m = ms() } catch (e) { return res('') }
@@ -164,25 +168,40 @@
         peerUid: String(peer.isGroup ? peer.id : peer.peerUid),
         guildId: ''
       }
-      var p
-      /* getLatestDbMsgs 不含自己发的消息，回读刚发的那条必然落空；
-         getMsgsIncludeSelf 第四参 true 才把本人算进来 */
-      try { p = m.getMsgsIncludeSelf(qb, '0', 5, true) } catch (e) { return res('') }
-      if (!p || typeof p.then !== 'function') return res('')
-      var to = setTimeout(function () { res('') }, 5000)
-      p.then(function (r) {
-        clearTimeout(to)
-        var arr = r && (r.msgList || r)
+      function pick (arr) {
         arr = Array.isArray(arr) ? arr : []
         for (var i = 0; i < arr.length; i++) {
           var x = arr[i]
           if (!x || Number(x.recallTime || 0) > 0) continue
+          if (rand && String(x.msgRandom == null ? '' : x.msgRandom) !== String(rand)) continue
           if (sinceSec && Number(x.msgTime || 0) < sinceSec) continue
-          return res(String(x.msgId || ''))
+          return String(x.msgId || '')
         }
+        return ''
+      }
+      function fromList (r) { return pick(r && (r.msgList || r)) }
+      var chain
+      /* 两条回读通道覆盖面不同：getMsgsIncludeSelf 群聊有、私聊不含自己刚发的；
+         getLatestDbMsgs 私聊有（文本回执就是靠它）。谁先命中用谁，都不命中才算失败。 */
+      try {
+        var p0 = m.getMsgsIncludeSelf(qb, '0', 8, true)
+        chain = (p0 && typeof p0.then === 'function') ? Promise.resolve(p0).then(fromList, function () { return '' }) : Promise.resolve('')
+      } catch (e) { chain = Promise.resolve('') }
+      chain = chain.then(function (hit) {
+        if (hit) return hit
+        try {
+          var p1 = m.getLatestDbMsgs(qb, 8)
+          if (!p1 || typeof p1.then !== 'function') return ''
+          return Promise.resolve(p1).then(fromList, function () { return '' })
+        } catch (e) { return '' }
+      })
+      var to = setTimeout(function () { res('') }, 5000)
+      chain.then(function (hit) {
+        clearTimeout(to)
+        if (hit) return res(hit)
         if (left <= 1) return res('')
         setTimeout(function () {
-          latestSentId(peer, sinceSec, left - 1).then(res, function () { res('') })
+          latestSentId(peer, sinceSec, left - 1, rand).then(res, function () { res('') })
         }, 800)
       }, function () { clearTimeout(to); res('') })
     })
@@ -994,13 +1013,20 @@
         elems: elems,
         clientSeq: Number((a && a.clientSeq) || 0)
       }
-      return sendMsgProto(payload).then(function () {
-        return {
-          text: '已发送语音到 ' + (isGroup ? '群 ' : '') + (o.id || o.peerUid) + '（' + Math.round(bytes.length / 1024) + ' KB，' + duration + ' 秒'
-            + (apply.puts ? '，上传 ' + apply.puts + ' 片' : '，秒传') + '）',
-          fileUuid: apply.fileUuid,
-          md5: md5Hex
-        }
+      return sendMsgProto(payload).then(function (r) {
+        /* 同视频：回执缺内核 msgId，按 random 回读，拿不到留空 */
+        var since = Math.floor(Date.now() / 1000) - 120
+        var peerInfo = { isGroup: isGroup, id: o.id, peerUid: String(o.peerUid || '') }
+        return latestSentId(peerInfo, since, null, r && r.random).then(function (mid) {
+          return {
+            text: '已发送语音到 ' + (isGroup ? '群 ' : '') + (o.id || o.peerUid) + '（' + Math.round(bytes.length / 1024) + ' KB，' + duration + ' 秒'
+              + (apply.puts ? '，上传 ' + apply.puts + ' 片' : '，秒传') + '）',
+            fileUuid: apply.fileUuid,
+            md5: md5Hex,
+            seq: (r && (r.groupSeq || r.privateSeq)) || 0,
+            message_id: mid || ''
+          }
+        })
       })
     })
   }
@@ -1240,11 +1266,18 @@
         clientSeq: Number(a.clientSeq || 0)
       }
       return sendMsgProto(payload).then(function (r) {
-        return {
-          text: '已发送视频到 ' + (isGroup ? '群 ' : '') + (a.id || peer) + '（' + (size / 1024 / 1024).toFixed(1) + ' MB，' + meta.duration + 's' + (done.puts ? '，上传 ' + done.puts + ' 片' : '，秒传') + '）',
-          seq: r.groupSeq || r.privateSeq,
-          random: r.random
-        }
+        /* 回执只有 seq/random，撤回与引用要内核 msgId：按 random 回读补上，
+           拿不到仍回空串，绝不拿别的消息冒充 */
+        var since = Math.floor(Date.now() / 1000) - 120
+        var peerInfo = { isGroup: isGroup, id: a.id, peerUid: String(a.peerUid || '') }
+        return latestSentId(peerInfo, since, null, r.random).then(function (mid) {
+          return {
+            text: '已发送视频到 ' + (isGroup ? '群 ' : '') + (a.id || peer) + '（' + (size / 1024 / 1024).toFixed(1) + ' MB，' + meta.duration + 's' + (done.puts ? '，上传 ' + done.puts + ' 片' : '，秒传') + '）',
+            seq: r.groupSeq || r.privateSeq,
+            random: r.random,
+            message_id: mid || ''
+          }
+        })
       })
       function uuidOf (raw) {
         try {
@@ -1821,9 +1854,9 @@
         }
         return sendMsgProto(msg)
       }).then(function (r) {
-        /* 时间窗放宽到 120 秒：库内 msgTime 与本地时钟常有偏差 */
+        /* 时间窗放宽到 120 秒：库内 msgTime 与本地时钟常有偏差；random 精确定位 */
         var since = Math.floor(Date.now() / 1000) - 120
-        return latestSentId(peer, since).then(function (mid) {
+        return latestSentId(peer, since, null, r.random).then(function (mid) {
           return {
             text: '已发送到 ' + (peer.isGroup ? '群 ' : '') + peer.id + '（' + segs.length + ' 段'
               + (applyCount ? '，' + applyCount + ' 张图' : '') + '）',
