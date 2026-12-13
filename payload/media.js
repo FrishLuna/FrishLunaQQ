@@ -157,9 +157,11 @@
      rand 是发送回执里服务端回的随机数，与库内 msgRandom 同值：
      唯一定位，比时间窗取最新一条安全（私聊 msgSeq 会重复）。 */
   function latestSentId (peer, sinceSec, tries, rand) {
-    /* 群聊入库是秒级，多试几轮有意义；私聊富媒体落库是分钟级，等再久也等不到，
-       只留两轮别把发送回执拖住 */
-    var left = tries == null ? (peer.isGroup ? 10 : 2) : tries
+    /* 私聊消息在内核本地库里十几分钟都不可见，文本、图片、视频一视同仁：
+       发送时刻回读必然落空，直接跳过，别白等几秒把回执拖长。
+       群聊是秒级入库，照旧重试。显式传 tries 时仍可强制尝试（单测用）。 */
+    if (!peer.isGroup && tries == null) return Promise.resolve('')
+    var left = tries == null ? 10 : tries
     return new Promise(function (res) {
       var m
       try { m = ms() } catch (e) { return res('') }

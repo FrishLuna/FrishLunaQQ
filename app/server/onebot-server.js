@@ -1034,8 +1034,11 @@ async function fillMediaReceipt (data, params) {
   if (!peer || (!rand && !seq && !md5)) return data
   const self = num(kernel.getSelfId())
   /* payload 侧已按 random 回读过一次，这里只做两轮快速兜底，
-     别把发送回执拖成十几秒（私聊富媒体入库是分钟级，等也等不到） */
-  for (let i = 0; i < 2; i++) {
+     别把发送回执拖成十几秒。
+     私聊连一轮都不值得：本机实测消息发出后 13 分钟内本地库仍看不到（文本、图片、视频一样），
+     回读必然落空，只会白等。等不到就如实留空，让调用方知道这条消息暂时没有 id。 */
+  const rounds = isGroup ? 2 : 0
+  for (let i = 0; i < rounds; i++) {
     let arr = null
     try {
       const r = await kernel.call(isGroup ? 'get_group_msg_history' : 'get_friend_msg_history',
