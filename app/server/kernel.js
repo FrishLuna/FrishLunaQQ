@@ -559,7 +559,8 @@ function translate (action, params) {
     /* 最近消息（群/好友）：getLatestDbMsgs 真历史通道。getMsgsIncludeSelf 也能用
        （peer, 起始msgId|'0', count, includeSelf），参数传错只会拿到空结果 */
     case 'get_group_msg_history':
-      return { name: 'msgHistory', args: { type: 'group', id: String(p.group_id ?? ''), count: p.count } }
+      /* [QUOTE-PAGE-1212] msg_id 透传：不带取最新一页，带了就从该条往更早翻（引用老消息靠它） */
+      return { name: 'msgHistory', args: { type: 'group', id: String(p.group_id ?? ''), count: p.count, msgId: p.msg_id ? String(p.msg_id) : undefined } }
     case 'get_friend_msg_history': {
       /* C2C 历史 peerUid 必须是 u_ uid（传 QQ 号 getLatestDbMsgs 恒空数组），
          有聊过记录的 uidmap 里都有 */

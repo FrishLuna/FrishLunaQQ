@@ -183,9 +183,34 @@
     if (el.arkElement) return { type: 'json', data: { data: String(el.arkElement.toJson || el.arkElement.bytesData || '') } }
     if (el.multiMsgElement) return { type: 'forward', data: { id: String(el.multiMsgElement.resId || el.multiMsgElement.msgId || '') } }
     /* 引用：QQ 字段是 replayMsgId（官方拼写如此） */
+    /* [QUOTE-SEQ-1212] 实时分支原来只回 id：replayMsgId 恒为 0，seq / 内核 msgId / 预览全丢，
+       下游只能报 seq='' 与空预览，客户端再也找不回被引用的消息（只能回「拿不到」）。
+       QQ 真正的标识在 sourceMsgIdInRecords（19 位内核 msgId）与 replayMsgSeq。 */
     if (el.replyElement) {
       var rp = el.replyElement
-      return { type: 'reply', data: { id: String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || rp.msgId || '') } }
+      var head = String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || rp.msgId || '')
+      var kid = String(rp.sourceMsgIdInRecords || '')
+      if (kid === '0') kid = ''
+      var rd = { id: kid || ((head && head !== '0') ? head : '0') }
+      if (kid) rd.kid = kid
+      var sq = rp.replayMsgSeq == null ? '' : String(rp.replayMsgSeq)
+      if (sq && sq !== '0') rd.seq = sq
+      if (rp.senderUid) rd.uin = String(rp.senderUid)
+      if (rp.replyMsgTime) rd.time = Number(rp.replyMsgTime) || 0
+      var pv = String(rp.sourceMsgText || '').trim()
+      if (!pv) {
+        var pels = Array.isArray(rp.sourceMsgTextElems) ? rp.sourceMsgTextElems : []
+        for (var pi = 0; pi < pels.length; pi++) {
+          var pe = pels[pi]
+          if (!pe) continue
+          if (pe.textElemContent) pv += String(pe.textElemContent)
+          else if (pe.picElem) pv += '[图片]'
+          else if (pe.faceElem) pv += '[表情]'
+        }
+      }
+      pv = pv.trim()
+      if (pv) rd.text = pv.slice(0, 300)
+      return { type: 'reply', data: rd }
     }
     /* markdown：OneBot 没有标准段，按纯文本兜底，内容不丢 */
     if (el.markdownElement) return { type: 'text', data: { text: String(el.markdownElement.content || '[Markdown]') } }

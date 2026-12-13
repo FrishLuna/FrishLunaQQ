@@ -396,7 +396,14 @@ function inboundElements (ev, text) {
         out.push({ elementType: 3, fileElement: { fileId: String(d.file_id || ''), fileName: String(d.name || '') } })
         break
       case 'reply':
-        out.push({ elementType: 7, replyElement: { replayMsgId: String(d.id || '') } })
+        /* [QUOTE-SEQ-1212] 只还原 id 会把 payload 上报的 seq / 预览 / 被引用者全丢掉，
+           下游 elementToSegment 只能给出空 seq 与空预览 */
+        out.push({ elementType: 7, replyElement: {
+          replayMsgId: String(d.kid || d.id || ''),
+          replayMsgSeq: String(d.seq || ''),
+          senderUid: String(d.uin || ''),
+          sourceMsgText: String(d.text || '')
+        } })
         break
       default:
         break

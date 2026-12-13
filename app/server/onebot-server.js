@@ -904,6 +904,7 @@ function shapeRead (action, d, params) {
       return {
         message_id: params ? params.message_id : undefined,
         real_id: String(m.msgSeq ?? ''),
+        kid: String(m.msgId ?? ''),   // [QUOTE-PAGE-1212]
         message: segs,
         raw_message: segsToRaw(segs),
         sender: {
@@ -937,6 +938,7 @@ function shapeRead (action, d, params) {
         return {
           message_id: mid,
           real_id: String(m.msgSeq ?? ''),
+          kid,                        // [QUOTE-PAGE-1212] 内核 msgId：客户端翻页时原样带回
           message: segs,
           raw_message: segsToRaw(segs),
           emoji_likes: (() => { try { return JSON.parse(m.emojiLikes || '[]') } catch { return [] } })(),
