@@ -121,6 +121,21 @@ function toMemberUid (x) {
   return r.ok ? r.uid : s
 }
 
+/** 历史翻页锚点：按 OneBot 惯例，message_id 指定起点，返回该锚点之前的消息。
+ *  客户端从历史里拿到的 kernel_id 是 19 位内核 msgId，映射表未必有，直接认。
+ *  返回 undefined 表示不带锚点（取最新）。 */
+function historyAnchor (p) {
+  const raw = p?.message_id ?? p?.msg_id ?? p?.anchor
+  if (raw == null || raw === '' || String(raw) === '0') return undefined
+  const fromMap = msgid.toKernelId(raw)
+  if (fromMap) return fromMap
+  const s = String(raw).trim()
+  /* 19 位内核 msgId 直认；int32 映射 id 查不到就当无效锚点，宁可回到默认最新，
+     也不拿一个认不出的数字去当起点（会查出空列表，比不给还难排查） */
+  if (/^\d{15,20}$/.test(s)) return s
+  return undefined
+}
+
 /** 撤回 / 贴表情：从消息 id 反查它属于哪个会话（payload 需要 peer） */
 function peerOfMessage (onebotId) {
   const kid = msgid.toKernelId(onebotId)
@@ -559,13 +574,14 @@ function translate (action, params) {
     /* 最近消息（群/好友）：getLatestDbMsgs 真历史通道。getMsgsIncludeSelf 也能用
        （peer, 起始msgId|'0', count, includeSelf），参数传错只会拿到空结果 */
     case 'get_group_msg_history':
-      /* [QUOTE-PAGE-1212] msg_id 透传：不带取最新一页，带了就从该条往更早翻（引用老消息靠它） */
-      return { name: 'msgHistory', args: { type: 'group', id: String(p.group_id ?? ''), count: p.count, msgId: p.msg_id ? String(p.msg_id) : undefined } }
+      /* [QUOTE-PAGE-1212] msg_id 透传：不带取最新一页，带了就从该条往更早翻（引用老消息靠它）。
+         message_id / msg_id / anchor 三个名字都认，int32 映射与 19 位内核 ID 两种口径都能当锚点 */
+      return { name: 'msgHistory', args: { type: 'group', id: String(p.group_id ?? ''), count: p.count, msgId: historyAnchor(p) } }
     case 'get_friend_msg_history': {
       /* C2C 历史 peerUid 必须是 u_ uid（传 QQ 号 getLatestDbMsgs 恒空数组），
          有聊过记录的 uidmap 里都有 */
       const r = uidmap.resolve(String(p.user_id ?? ''))
-      return { name: 'msgHistory', args: { type: 'private', id: r.ok ? r.uid : String(p.user_id ?? ''), count: p.count } }
+      return { name: 'msgHistory', args: { type: 'private', id: r.ok ? r.uid : String(p.user_id ?? ''), count: p.count, msgId: historyAnchor(p) } }
     }
     /* 精华：标准调用只带 OneBot message_id，必须翻回内核 ID 与所属群；
        直接把它当内核 ID 会让合法消息永远操作失败。原生 19 位 ID 要显式给群号。 */

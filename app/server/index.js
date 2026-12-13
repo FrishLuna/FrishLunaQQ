@@ -397,11 +397,16 @@ function inboundElements (ev, text) {
         break
       case 'reply':
         /* [QUOTE-SEQ-1212] 只还原 id 会把 payload 上报的 seq / 预览 / 被引用者全丢掉，
-           下游 elementToSegment 只能给出空 seq 与空预览 */
+           下游 elementToSegment 只能给出空 seq 与空预览。
+           字段与 inbound.js 的 reply 段一一对应，两套命名都认（kid/uin 为本版，kernel_id/user_id 为对齐名） */
         out.push({ elementType: 7, replyElement: {
-          replayMsgId: String(d.kid || d.id || ''),
+          replayMsgId: String(d.kid || d.kernel_id || d.id || ''),
           replayMsgSeq: String(d.seq || ''),
-          senderUid: String(d.uin || ''),
+          sourceMsgIdInRecords: String(d.kid || d.kernel_id || d.id || ''),
+          replyMsgClientSeq: String(d.client_seq || ''),
+          senderUid: String(d.uin || d.user_id || ''),
+          senderUidStr: String(d.uid || ''),
+          replyMsgTime: String(d.time || ''),
           sourceMsgText: String(d.text || '')
         } })
         break

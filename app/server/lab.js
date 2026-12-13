@@ -676,10 +676,13 @@ export async function sendRich ({ type = 'group', id, segments } = {}) {
 
 /* get_msg / 历史 / 精华 / 群通知 / 相册 */
 
-export async function msgHistory ({ type = 'group', id, count } = {}) {
+export async function msgHistory ({ type = 'group', id, count, message_id, msg_id } = {}) {
   const gid = toQqId(id)
   if (!gid) return { ok: false, msg: '群号 / 好友号必须是 5~12 位数字' }
   const p = Number(count) > 0 ? { count: Math.min(50, Number(count)) } : {}
+  /* 翻页锚点：给了就取该消息之前的若干条，不给就是最新 */
+  const anchor = message_id ?? msg_id
+  if (anchor != null && String(anchor) !== '') p.message_id = anchor
   return type === 'private'
     ? ok('get_friend_msg_history', { user_id: gid, ...p })
     : ok('get_group_msg_history', { group_id: gid, ...p })

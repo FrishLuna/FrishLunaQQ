@@ -148,12 +148,17 @@ function kernelElementToSegment (el, deps) {
   if (el.lightAppElement) return { type: 'json', data: { data: cardPayload(el.lightAppElement) } }
   if (el.replyElement) {
     const r = el.replyElement
-    /* 引用段里的消息 ID 在服务端常被抹成 0，原文只留在预览元素里：
+    /* 引用段里的 replayMsgId 在服务端恒被抹成 0，真实标识在 sourceMsgIdInRecords
+       （群聊 19 位内核 msgId，私聊为 0）；原文只留在预览元素里。
        id 查得到就换成 OneBot message_id，查不到不编造；正文取预览（含富消息占位） */
+    const srcKid = String(r.sourceMsgIdInRecords ?? '')
     const head = String(r.replayMsgId || r.replyMsgId || r.originMsgId || '')
-    const kid = head && head !== '0' ? head : ''
+    const kid = (head && head !== '0') ? head : (srcKid && srcKid !== '0' ? srcKid : '')
     const data = {}
     if (r.replayMsgSeq != null && r.replayMsgSeq !== '' && r.replayMsgSeq !== '0') data.seq = String(r.replayMsgSeq)
+    /* 私聊 replayMsgSeq 是 0，只有 replyMsgClientSeq 有值 */
+    if (r.replyMsgClientSeq && String(r.replyMsgClientSeq) !== '0') data.client_seq = String(r.replyMsgClientSeq)
+    if (kid) data.kernel_id = kid
     const q = kid && deps && deps.quotedLookup ? deps.quotedLookup(kid) : null
     if (q && q.message_id) data.id = q.message_id
     else if (kid) data.id = kid

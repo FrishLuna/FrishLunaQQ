@@ -781,10 +781,16 @@ function elemsToSegments (elements) {
       /* 引用段带内容：服务端常把消息 ID 抹成 0，正文靠引用元素自带的预览
          （引用条上显示什么，这里就报什么，富消息是 [图片] 这类占位） */
       const rp = e.replyElement
+      /* replayMsgId 恒为 0（实测群聊与私聊都是），真实标识在 sourceMsgIdInRecords：
+         群聊是 19 位内核 msgId，私聊是 0 —— 只认前者会让每条引用都变成 id=0 */
+      const srcKid = String(rp.sourceMsgIdInRecords ?? '')
       const head = String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || '')
-      const kid = head && head !== '0' ? head : ''
+      const kid = (head && head !== '0') ? head : (srcKid && srcKid !== '0' ? srcKid : '')
       const data = { seq: String(rp.replayMsgSeq ?? ''), id: '0' }
+      /* 私聊序号在 replayMsgSeq 里是 0，只有 replyMsgClientSeq 有值，一起报出去 */
+      if (rp.replyMsgClientSeq && String(rp.replyMsgClientSeq) !== '0') data.client_seq = String(rp.replyMsgClientSeq)
       if (kid) {
+        data.kernel_id = kid
         const q = store.findMessageByKernelId(kid)
         /* 映射表按账号建键，这里拿不到账号就回落到落库行的 message_id */
         const obId = msgid.fromKernelId(kid) || (q && q.messageId) || null
@@ -903,8 +909,11 @@ function shapeRead (action, d, params) {
       const segs = elemsToSegments(m.elements)
       return {
         message_id: params ? params.message_id : undefined,
-        real_id: String(m.msgSeq ?? ''),
+        /* 内核 ID 单列：int32 映射重启即失效，翻页要拿这个 19 位 ID 当锚点 */
+        kernel_id: String(m.msgId ?? ''),
         kid: String(m.msgId ?? ''),   // [QUOTE-PAGE-1212]
+        real_id: params ? params.message_id : undefined,
+        msg_seq: String(m.msgSeq ?? ''),
         message: segs,
         raw_message: segsToRaw(segs),
         sender: {
@@ -937,8 +946,11 @@ function shapeRead (action, d, params) {
         } catch { /* 映射失败回退内核 id，不阻塞历史返回 */ }
         return {
           message_id: mid,
-          real_id: String(m.msgSeq ?? ''),
+          /* 内核 ID 单列：int32 映射重启即失效，客户端要往更早翻页得拿这个 19 位 ID 当锚点 */
+          kernel_id: kid,
           kid,                        // [QUOTE-PAGE-1212] 内核 msgId：客户端翻页时原样带回
+          real_id: mid,
+          msg_seq: String(m.msgSeq ?? ''),
           message: segs,
           raw_message: segsToRaw(segs),
           emoji_likes: (() => { try { return JSON.parse(m.emojiLikes || '[]') } catch { return [] } })(),
