@@ -260,6 +260,14 @@ function translate (action, params) {
             try { JSON.parse(str) } catch { throw new Error('json 段内容不是合法 JSON，卡片未发送') }
             arkEls.push(str)
           }
+          /* XML 卡片段：内容和 send_xml 一样是 XML 原文，走同一条卡片通道。
+             以前只认 json 段，客户端发 {"type":"xml"} 直接被判「不支持的消息段」 */
+          else if (t === 'xml') {
+            const x = String(d.data ?? d.xml ?? d.text ?? '').trim()
+            if (!x) throw new Error('xml 段内容为空')
+            if (x[0] !== '<') throw new Error('xml 段必须是完整 XML 文本，需以 < 开头')
+            arkEls.push({ xml: x })
+          }
           else throw new Error(`不支持的消息段：${t}`)
         }
         const repSeg = segs.find((s) => s.type === 'reply') || null
@@ -282,7 +290,7 @@ function translate (action, params) {
         if (arkEls.length) {
           const rest = segs.filter((s) => s.type !== 'text' && s.type !== 'reply')
           if (rest.length) {
-            throw new Error('json 卡片只能和文字混排，不能和图片/@/表情等同发')
+            throw new Error('卡片/XML 只能和文字混排，不能和图片/@/表情等同发')
           }
           /* 实测：卡片和引用同包时服务端只留引用、卡片被丢；提前拦住 */
           if (repSeg) throw new Error('卡片不能和引用同发：服务端会丢弃卡片，请分两条发送')
@@ -294,7 +302,8 @@ function translate (action, params) {
               peerUid: isGroup ? '' : (peer.peerUid || ''),
               elements: [
                 ...segs.filter((s) => s.type === 'text' && s.text).map((s) => ({ text: s.text })),
-                ...arkEls.map((j) => ({ json: j }))
+                /* json 段存的是纯字符串，xml 段存 {xml}：两种都按卡片元素透传 */
+                ...arkEls.map((j) => (typeof j === 'string' ? { json: j } : j))
               ]
             }
           }
@@ -422,6 +431,24 @@ function translate (action, params) {
           extF4: !!(p.ext_f4 ?? p.flash_ext_f4)
         }
       }
+    /* 发 XML 卡片：内核没有独立的 XML 元素（塞 elementType 12 恒回 result=5），
+       但把 XML 原串放进卡片元素能被服务端接收，接收端按 XML 模板渲染 */
+    case 'send_xml': {
+      if (blockedHit(p)) throw new Error(`群 ${p.group_id} 已在禁止发送名单中，消息未发送`)
+      const xml = String(p.xml ?? p.content ?? '').trim()
+      if (!xml) throw new Error('xml 内容为空')
+      if (xml[0] !== '<') throw new Error('xml 必须是完整的 XML 文本，需以 < 开头')
+      const xmlGroup = p.message_type === 'group' || p.group_id !== undefined
+      return {
+        name: 'arkSendRaw',
+        args: {
+          type: xmlGroup ? 'group' : 'private',
+          peer: p.group_id ?? p.user_id,
+          peerUid: xmlGroup ? '' : (buildPeer(p).peerUid || ''),
+          elements: [{ json: xml }]
+        }
+      }
+    }
     case 'delete_msg': {
       /* 常规路径：映射表里的 int32 id。补充路径：客户端拿历史/发送回执的
          19 位内核 msgId 来撤（不在映射表内）——先按 msgid 反查登记过的会话，

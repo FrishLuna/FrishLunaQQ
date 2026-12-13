@@ -2231,6 +2231,27 @@ async function handleActionInner (action, params, echo) {
 
   /* 扩展能力（extended.js） */
 
+  if (action === 'send_xml') {
+    try {
+      const r = await kernel.call('send_xml', params, 30000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      let d = r.ret
+      if (typeof d === 'string') { try { d = JSON.parse(d) } catch { /* 原样返回 */ } }
+      /* 和别的 send_* 同口径：19 位内核 msgId 注册成 int32，客户端拿回执就能直接
+         delete_msg / get_msg，不必再自己带群号 */
+      if (d && d.message_id && /^\d{15,}$/.test(String(d.message_id))) {
+        try {
+          d.message_id = msgid.toOneBotId(String(d.message_id), {
+            peer: String(params.group_id ?? params.user_id ?? ''),
+            chatType: params.group_id !== undefined ? 2 : 1,
+            account: kernel.getSelfId() ? String(kernel.getSelfId()) : ''
+          })
+        } catch { /* 映射失败保留原样，不阻塞回执 */ }
+      }
+      return base('ok', 0, d, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
   /* 推荐联系人卡片 / 小程序卡片（只取 JSON 不发送） */
   if (action === 'share_peer' || action === 'send_ark_share') {
     try {
@@ -3092,7 +3113,7 @@ export const SUPPORTED_ACTIONS = [
   'list_flash_filesets', 'mark_group_msg_as_read', 'mark_msg_as_read', 'mark_private_msg_as_read', 'modify_custom_face', 'move_custom_face_to_front',
   'nc_get_packet_status', 'nc_get_user_status', 'publish_qzone_msg', 'rename_flash_file', 'rename_group_file', 'send_ark_share',
   'send_flash_msg', 'send_group_ai_record', 'send_group_ark_share', 'send_group_notice', 'send_group_sign', 'send_like',
-  'send_poke', 'send_qzone_msg', 'send_record', 'send_tuwen_ark', 'set_avatar', 'set_diy_online_status',
+  'send_poke', 'send_qzone_msg', 'send_record', 'send_tuwen_ark', 'send_xml', 'set_avatar', 'set_diy_online_status',
   'set_friend_add_request', 'set_friend_category', 'set_friend_remark', 'set_group_add_option', 'set_group_add_request', 'set_group_anonymous',
   'set_group_anonymous_ban', 'set_group_file_name', 'set_group_kick_members', 'set_group_leave', 'set_group_member_invite_policy', 'set_group_member_permissions',
   'set_group_new_member_history_visibility', 'set_group_portrait', 'set_group_reaction', 'set_group_robot_add_option', 'set_group_search', 'set_group_sign',

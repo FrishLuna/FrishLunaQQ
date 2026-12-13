@@ -859,7 +859,10 @@
     var s = needSession()
     var ms = s.getMsgService()
     var uniseq = uuid()
-    var ark = o.json || buildArkJson(o.resId, uniseq, o.source, o.summary, o.prompt, o.news, o.tSum)
+    /* 传了 elements 就别再拼 multimsg 模板：那是没用的中间串（XML 卡片会拼出一张空转发卡），
+       只在整条就是一张卡时才算 ark */
+    var hasEls = Array.isArray(o.elements) && o.elements.length > 0
+    var ark = o.json || (hasEls ? null : buildArkJson(o.resId, uniseq, o.source, o.summary, o.prompt, o.news, o.tSum))
     var genMid = function () {
       try {
         var msf = s.getMSFService()

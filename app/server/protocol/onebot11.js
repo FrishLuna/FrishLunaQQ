@@ -15,7 +15,21 @@ export function normalizeRole (r) {
   return 'member'
 }
 
+/** 卡片元素取原文：内核只给 bytesData（实测 keys：bytesData/linkInfo/subElementType/buildMultiMsgReqInfo），
+    toJson 是旧字段。只认 toJson 会把整张卡片报成空串，客户端拿不到 JSON/XML 内容。 */
+function cardPayload (a) {
+  if (!a) return ''
+  if (typeof a.bytesData === 'string') return a.bytesData
+  if (typeof a.toJson === 'string') return a.toJson
+  const b = a.bytesData
+  if (b && (Buffer.isBuffer(b) || b instanceof Uint8Array)) {
+    try { return Buffer.from(b).toString('utf8') } catch { return '' }
+  }
+  return ''
+}
+
 const UNSUPPORTED_PLACEHOLDER = {
+  lightAppElement: 'json',
   picElement: 'image',
   videoElement: 'video',
   fileElement: 'file',
@@ -110,7 +124,10 @@ function kernelElementToSegment (el, deps) {
     const f = el.fileElement
     return { type: 'file', data: { file_id: String(f.fileId ?? ''), name: f.fileName || '' } }
   }
-  if (el.arkElement) return { type: 'json', data: { data: el.arkElement.toJson || '' } }
+  if (el.arkElement) return { type: 'json', data: { data: cardPayload(el.arkElement) } }
+  /* XML 模板卡片（分享/小程序）接收端常是 lightAppElement：以前没有这一支，
+     整段被兜底成 [unknown]，内容和发送者都给不出来 */
+  if (el.lightAppElement) return { type: 'json', data: { data: cardPayload(el.lightAppElement) } }
   if (el.replyElement) {
     const r = el.replyElement
     /* 引用段里的消息 ID 在服务端常被抹成 0，原文只留在预览元素里：

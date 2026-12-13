@@ -578,6 +578,7 @@
         }, function () { res(null) })
       })
     }
+    var preKind = ''
     function stillThere () {
       return readRecent(30).then(function (arr) {
         if (!arr) return 'unknown'
@@ -586,6 +587,8 @@
         for (var i = 0; i < arr.length; i++) {
           if (String(arr[i].msgId) === msgId) {
             var els = arr[i].elements || []
+            /* 卡片消息要单独记住：XML 模板卡片撤回恒被服务端回 5，文案不能误导成「稍后重试」 */
+            preKind = els.some(function (e) { return !!(e && (e.arkElement || e.lightAppElement)) }) ? 'card' : ''
             /* 已撤回：recallTime 被内核写上时间戳（回读 recallTime 非零、subMsgType 变 4）。
                有它直接判 gone。 */
             if (arr[i].recallTime && Number(arr[i].recallTime) > 0) return 'gone'
@@ -635,6 +638,13 @@
           }
           return txt
         })
+      }, function (e) {
+        /* 实测：同一会话 json 卡片能撤回，XML 模板卡片两种调用形态都回 5（「会话未就绪」）。
+           那是服务端按消息类型拒，不是真没就绪 —— 别让用户干等，如实说清楚。 */
+        if (preKind === 'card' && /未就绪/.test(String((e && e.message) || e))) {
+          throw new Error('撤回失败：这是卡片/XML 消息，QQ 服务端拒绝接口撤回（回执 5），请在客户端手动撤回')
+        }
+        throw e
       })
     })
   }
