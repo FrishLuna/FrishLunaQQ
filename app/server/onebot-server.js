@@ -1101,7 +1101,7 @@ async function handleActionInner (action, params, echo) {
     return base('ok', 0, { connected: !!st.connected, selfId: kernel.getSelfId() }, '')
   }
   if (action === 'get_version_info') {
-    return base('ok', 0, { app_name: 'FrishLuna', app_version: '1.0', protocol_version: 'v11', native: false })
+    return base('ok', 0, { app_name: 'FrishLuna', app_version: '1.0', protocol_version: eventFormat === 'v12' ? 'v12' : 'v11', native: false })
   }
   if (action === 'get_login_info') {
     /* 外部客户端（AstrBot 等）连上后第一个请求就是它，用来认本号。
@@ -1140,7 +1140,7 @@ async function handleActionInner (action, params, echo) {
     return base('ok', 0, info)
   }
   if (action === 'get_status') {
-    return base('ok', 0, { online: st.online, good: st.online, app_name: 'FrishLuna', app_version: '1.0', protocol_version: 'v11' })
+    return base('ok', 0, { online: st.online, good: st.online, app_name: 'FrishLuna', app_version: '1.0', protocol_version: eventFormat === 'v12' ? 'v12' : 'v11' })
   }
   /* 能力自报：图片/语音/视频/文件 都能发（有的客户端先探这个再决定发什么段） */
   if (action === 'can_send_image' || action === 'can_send_record' || action === 'can_send_video' || action === 'can_send_file') {
