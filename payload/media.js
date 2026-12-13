@@ -1644,13 +1644,56 @@
 
   function faceEl (id) { return fBytes(2, fUInt(1, Number(id) || 0)) }
 
-  /** 回复：Elem.srcMsg{1: origSeqs, 2: senderUin, 3: time} */
+  /** 卡片：Elem.lightApp{ data: 0x01 + zlib.deflate(JSON) }。
+      不走内核卡片通道才能和图片等段同包发出。 */
+  function cardEl (jsonStr) {
+    var zlib = nodeReq('zlib')
+    if (!zlib || typeof zlib.deflateSync !== 'function') throw new Error('缺少压缩组件，无法发送卡片')
+    var def = zlib.deflateSync(Buffer.from(String(jsonStr), 'utf8'))
+    return fBytes(14, fBytes(1, [1].concat(toArr(def))))
+  }
+
+  /** 被引用消息 → 引用条上的预览文字。富消息没有可读正文，用方括号占位，
+      对方引用条才会显示「查看图片 / 聊天记录 / 卡片」，空着只剩「引用内容」。 */
+  function quotePreview (els) {
+    var arr = Array.isArray(els) ? els : []
+    var out = ''
+    for (var i = 0; i < arr.length; i++) {
+      var e = arr[i] || {}
+      var add = ''
+      if (e.replyElement) continue
+      else if (e.textElement) add = String(e.textElement.content || '')
+      else if (e.picElement) add = '[图片]'
+      else if (e.pttElement) add = '[语音]'
+      else if (e.videoElement) add = '[视频]'
+      else if (e.fileElement) add = '[文件]' + (e.fileElement.fileName ? ' ' + e.fileElement.fileName : '')
+      else if (e.multiForwardMsgElement || e.multiMsgElement) add = '[聊天记录]'
+      else if (e.arkElement || e.lightAppElement) add = '[卡片]'
+      else if (e.marketFaceElement || e.faceElement) add = '[表情]'
+      else if (e.commonElem) add = '[图片]'
+      out += add
+      if (out.length >= 80) break
+    }
+    return out.slice(0, 80)
+  }
+
+  /** 回复：Elem.srcMsg{1: origSeqs, 2: senderUin, 3: time, 5: elemsRaw}
+      5 是被引用原文的预览元素（这里只放一段文本），缺它对方引用条没有内容。 */
   function replyEl (o) {
     if (!(Number(o.seq) > 0) || !(Number(o.uin) > 0)) throw new Error('引用消息缺少有效序号或发送者')
     var parts = [fUInt(1, Number(o.seq) || 0)]
     if (Number(o.uin)) parts.push(fUInt(2, Number(o.uin)))
     if (Number(o.time)) parts.push(fUInt(3, Number(o.time)))
+    var pv = String(o.preview || '').replace(/\s+$/, '').slice(0, 120)
+    if (pv) parts.push(fBytes(5, textEl(pv)))
     return fBytes(45, cat.apply(null, parts))
+  }
+
+  /** 引用后紧跟的静默 @：群消息里「引用 + 用户自己的 @」同发时，
+      服务端只认这种 uin=0 的结构性 mention，否则用户那个 @ 不提醒到人。 */
+  function replyMentionEl (uid, nick) {
+    if (!/^u_/.test(String(uid || ''))) return []
+    return atEl({ uin: 0, uid: String(uid), text: '@' + (nick || '') + ' ' })
   }
 
   /** uid 补全：@ 要真 uid 服务端才会真的提醒到人 */
@@ -1678,14 +1721,29 @@
       /* 引用先回读原消息；查不到就失败，不能发送零序号引用。 */
       var replies = Promise.resolve()
       segs.forEach(function (s) {
-        if (!s || s.type !== 'reply' || !s.msgId) return
+        if (!s || s.type !== 'reply') return
+        /* 三种给法都收：内核 msgId、宿主翻好的 message_id、直接给 seq + 发送者 */
+        var mid = s.msgId || s.msg_id || s.id || s.message_id
+        if (!mid) {
+          if (Number(s.seq) > 0 && Number(s.uin) > 0) return
+          throw new Error('引用段缺少消息 ID，也没有原消息序号和发送者')
+        }
         replies = replies.then(function () {
           if (!globalThis.__fl_ops || typeof globalThis.__fl_ops.getMsg !== 'function') throw new Error('消息查询功能未就绪')
-          return globalThis.__fl_ops.getMsg({ type: peer.isGroup ? 'group' : 'private', id: peer.isGroup ? peer.id : peer.peerUid, msgId: s.msgId })
+          return globalThis.__fl_ops.getMsg({ type: peer.isGroup ? 'group' : 'private', id: peer.isGroup ? peer.id : peer.peerUid, msgId: String(mid) })
         }).then(function (raw) {
           var m = typeof raw === 'string' ? JSON.parse(raw) : raw
-          if (!m || String(m.msgId) !== String(s.msgId) || !(Number(m.msgSeq) > 0) || !(Number(m.senderUin) > 0)) throw new Error('无法取得原消息的序号或发送者，引用未发送')
+          if (!m || !(Number(m.msgSeq) > 0) || !(Number(m.senderUin) > 0)) throw new Error('无法取得原消息的序号或发送者，引用未发送')
+          s.msgId = String(m.msgId || mid)
           s.seq = Number(m.msgSeq); s.uin = Number(m.senderUin); s.time = Number(m.msgTime) || 0
+          /* 引用预览按被引用内容生成：图片/语音/卡片/聊天记录各自占位 */
+          s.preview = quotePreview(m.elements || m.msgElements || [])
+          s._senderUid = /^u_/.test(String(m.senderUid || '')) ? String(m.senderUid) : ''
+          s._senderNick = String(m.sendMemberName || m.sendNickName || '')
+          /* 原消息对象不一定带 uid：用 QQ 号换回来，引用+@ 的结构性 mention 靠它 */
+          if (!s._senderUid && s.uin) {
+            return peerUidFor(String(s.uin)).then(function (uid) { s._senderUid = String(uid || ''); return null }, function () { return null })
+          }
         })
       })
       /* 顺序：回读引用 → 传图 → 补 @ 的 uid → 组包。 */
@@ -1711,19 +1769,38 @@
         })
       })
       return chain.then(function () { return fillAtUids(segs, peer) }).then(function () {
-        var elems = []
+        /* 引用元素必须在最前面，混排时用户把 text 写在前面也一样：先抽出来单独占头 */
+        var heads = []
+        var tails = []
+        var userAt = false
+        segs.forEach(function (s) {
+          if (!s) return
+          if (s.type === 'at' && !(s.all === true)) userAt = true
+        })
         segs.forEach(function (s, i) {
           if (!s) return
-          if (s.type === 'text') { if (String(s.text || '').length) elems.push(textEl(s.text)) }
-          else if (s.type === 'at') { elems.push(atEl(s)) }
-          else if (s.type === 'face') { elems.push(faceEl(s.id || s.face, s.faceType, s.faceText)) }
-          else if (s.type === 'dice') { elems.push(faceEl(358)) }
-          else if (s.type === 'rps') { elems.push(faceEl(359)) }
-          else if (s.type === 'reply') { elems.push(replyEl(s)) }
+          if (s.type === 'reply') {
+            if (heads.length) throw new Error('一条消息只能引用一条原消息')
+            heads.push(replyEl(s))
+            /* 引用 + 用户 @ 同发：补静默 mention，否则那个 @ 不提醒到人 */
+            if (userAt) heads.push.apply(heads, replyMentionEl(s._senderUid, s._senderNick || String(s.uin)))
+          }
+          else if (s.type === 'text') { if (String(s.text || '').length) tails.push(textEl(s.text)) }
+          else if (s.type === 'at') { tails.push(atEl(s)) }
+          else if (s.type === 'face') { tails.push(faceEl(s.id || s.face, s.faceType, s.faceText)) }
+          else if (s.type === 'dice') { tails.push(faceEl(358)) }
+          else if (s.type === 'rps') { tails.push(faceEl(359)) }
+          else if (s.type === 'json' || s.type === 'card') {
+            var cj = s.json ?? s.data ?? s.text ?? ''
+            if (typeof cj === 'object') cj = JSON.stringify(cj)
+            var cs = String(cj)
+            try { JSON.parse(cs) } catch (e) { throw new Error('json 段内容不是合法 JSON，卡片未发送') }
+            tails.push(cardEl(cs))
+          }
           else if (s.type === 'image') {
             var ap = applies[i]
             if (!ap) throw new Error('第 ' + (i + 1) + ' 段图片没有上传结果')
-            elems.push(commonElem(picMsgInfo(ap, s.summary || '[图片]', peer.isGroup, {
+            tails.push(commonElem(picMsgInfo(ap, s.summary || '[图片]', peer.isGroup, {
               subType: (s.flashExt || s.flash) ? 1 : 0,
               resSubType: (s.flashRes || s.flash) ? 1 : 0,
               extF3: s.extF3 ? 1 : 0,
@@ -1731,6 +1808,7 @@
             }), peer.isGroup))
           }
         })
+        var elems = heads.concat(tails)
         if (!elems.length) throw new Error('消息段全是空的')
         var msg = {
           isGroup: peer.isGroup,
@@ -2029,6 +2107,8 @@
     apply: applyUpload, session: highwaySession, put: putAll,
     head: highwayHead, frame: packFrame, post: httpPost, rsp: parseHighwayRsp,
     extend: buildExtend, ipStr: ipStr, fUInt: fUInt, fStr: fStr, fBytes: fBytes, cat: cat,
+    /* 引用元素与预览给排障脚本复用：两条通道必须拼出同一种 srcMsg */
+    replyEl: replyEl, quotePreview: quotePreview,
     uinFromDisk: uinFromDisk, privateApply: privateFileApply, privateSend: sendC2cFileMsg,
     node: { fs: fs, crypto: crypto, path: nodeReq('path') }
   }

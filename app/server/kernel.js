@@ -159,6 +159,38 @@ function boolOf (v, def = false) {
   return def
 }
 
+/** 合并转发节点解析：OneBot 的 {type:'node',data:{uin,name,time,content}}
+    与实验台的扁平形态都收。不支持的节点元素如实报错，不静默改写用户内容。 */
+function parseForwardNodes (rawNodes) {
+  return (Array.isArray(rawNodes) ? rawNodes : []).map((n) => {
+    const d = (n && n.data && typeof n.data === 'object') ? n.data : (n || {})
+    const segs = []
+    const content = d.content ?? d.message ?? (typeof d === 'string' ? d : '')
+    if (typeof content === 'string') {
+      segs.push({ type: 'text', text: content })
+    } else if (Array.isArray(content)) {
+      for (const s of content) {
+        if (typeof s === 'string') { segs.push({ type: 'text', text: s }); continue }
+        const t = s && s.type
+        const dd = (s && s.data && typeof s.data === 'object') ? s.data : (s || {})
+        if (t === 'text') segs.push({ type: 'text', text: String(dd.text ?? '') })
+        else if (t === 'at' || t === 'mention' || t === 'mention_all') {
+          const qq = t === 'mention_all' ? 'all' : String(dd.qq ?? dd.uin ?? dd.user_id ?? '')
+          if (qq === 'all') segs.push({ type: 'at', all: true })
+          else segs.push({ type: 'at', uin: Number(qq) || 0, name: dd.name })
+        } else if (t === 'face') segs.push({ type: 'face', id: Number(dd.id) || 0 })
+        else throw new Error(`转发节点暂不支持「${t || '未知'}」元素（当前支持 text/at/face），未发送`)
+      }
+    }
+    return {
+      uin: Number(d.uin ?? d.user_id) || 0,
+      name: String(d.name ?? d.nickname ?? ''),
+      time: Number(d.time) || undefined,
+      segments: segs
+    }
+  })
+}
+
 function translate (action, params) {
   const p = params || {}
   switch (action) {
@@ -173,6 +205,7 @@ function translate (action, params) {
       if (Array.isArray(p.message)) {
         const segs = []
         const arkEls = []
+        const fwdNodes = []
         for (const s of p.message) {
           if (typeof s === 'string') { segs.push({ type: 'text', text: s }); continue }
           const t = s && s.type
@@ -188,7 +221,36 @@ function translate (action, params) {
           else if (t === 'dice') segs.push({ type: 'dice' })
           else if (t === 'rps') segs.push({ type: 'rps' })
           else if (t === 'image') segs.push({ type: 'image', path: String(d.file ?? d.path ?? ''), summary: d.summary })
-          else if (t === 'reply') segs.push({ type: 'reply', seq: Number(d.seq) || 0, uin: Number(d.qq) || 0 })
+          else if (t === 'reply') {
+            /* id 两种口径：v11 data.id，v12 data.message_id */
+            const rid = d.id ?? d.message_id
+            if (rid != null) {
+              /* id 优先按 OneBot int32 反查；查不到再当内核 msgId 直认
+                 （引用段上报的 id 在映射表缺席时会原样带内核 msgId） */
+              const kid = msgid.toKernelId(rid) ||
+                (store.findMessageByKernelId(String(rid)) ? String(rid) : null)
+              if (!kid) throw new Error('回复的 message_id 未知或已过期')
+              /* 会话校验宽松一点：映射里私聊可能记 uid，也可能记 QQ 号，两种都认；
+                 群聊只认群号。真正要拦的是「拿别的群/好友的消息引用到这边」。 */
+              const m = msgid.metaOf(rid)
+              if (m) {
+                const sameType = Number(m.chatType) === (isGroup ? 2 : 1)
+                const okPeers = [String(peer.peerUid || ''), String(p.group_id ?? ''), String(p.user_id ?? '')].filter(Boolean)
+                const samePeer = !m.peer || okPeers.includes(String(m.peer))
+                if (!sameType || !samePeer) throw new Error('不能引用其他会话的消息')
+              }
+              segs.push({ type: 'reply', msgId: kid })
+            } else {
+              const qq = Number(d.qq ?? d.uin ?? d.user_id) || 0
+              if (!(Number(d.seq) > 0) || !(qq > 0)) throw new Error('回复缺少有效的消息 ID 或原消息序号和发送者')
+              segs.push({ type: 'reply', seq: Number(d.seq), uin: qq, time: Number(d.time) || 0 })
+            }
+          }
+          /* 合并转发段：和引用同发会被服务端丢引用，直接拦下 */
+          else if (t === 'forward' || t === 'node') {
+            const raw = d.messages ?? d.content ?? d.nodes ?? []
+            fwdNodes.push(...parseForwardNodes(raw))
+          }
           /* json 段（卡片）。和 text 可以混排，和图片/@等不能（卡片走 ms.sendMsg
              通道，不支持富媒体段）；卡片内容必须是合法 JSON 对象或字符串 */
           else if (t === 'json') {
@@ -200,10 +262,30 @@ function translate (action, params) {
           }
           else throw new Error(`不支持的消息段：${t}`)
         }
+        const repSeg = segs.find((s) => s.type === 'reply') || null
+        if (fwdNodes.length) {
+          const others = segs.filter((s) => s.type !== 'reply' && !(s.type === 'text' && !s.text))
+          if (others.length) throw new Error('合并转发段只能和文字同发，不能和图片/@/表情混排')
+          /* 实测：转发气泡和引用元素同包时服务端只留转发，引用被丢；提前拦住，别静默丢用户的内容 */
+          if (repSeg) throw new Error('合并转发不能和引用同发：服务端会丢弃引用，请分两条发送')
+          return {
+            name: 'forwardSend',
+            args: {
+              type: isGroup ? 'group' : 'private',
+              peer: isGroup ? String(p.group_id ?? '') : String(p.user_id ?? ''),
+              peerUid: isGroup ? '' : (peer.peerUid || ''),
+              nodes: fwdNodes,
+              title: p.title
+            }
+          }
+        }
         if (arkEls.length) {
-          if (segs.some((s) => s.type !== 'text')) {
+          const rest = segs.filter((s) => s.type !== 'text' && s.type !== 'reply')
+          if (rest.length) {
             throw new Error('json 卡片只能和文字混排，不能和图片/@/表情等同发')
           }
+          /* 实测：卡片和引用同包时服务端只留引用、卡片被丢；提前拦住 */
+          if (repSeg) throw new Error('卡片不能和引用同发：服务端会丢弃卡片，请分两条发送')
           return {
             name: 'arkSendRaw',
             args: {
@@ -461,34 +543,8 @@ function translate (action, params) {
       const rawNodes = Array.isArray(p.messages) ? p.messages : []
       if (!rawNodes.length) throw new Error('合并转发内容不能为空')
       const peerObj = isGroup ? null : buildPeer(p)
-      const nodes = rawNodes.map((n) => {
-        const d = (n && n.data && typeof n.data === 'object') ? n.data : (n || {})
-        const segs = []
-        const content = d.content ?? d.message ?? (typeof d === 'string' ? d : '')
-        if (typeof content === 'string') {
-          segs.push({ type: 'text', text: content })
-        } else if (Array.isArray(content)) {
-          for (const s of content) {
-            if (typeof s === 'string') { segs.push({ type: 'text', text: s }); continue }
-            const t = s && s.type
-            const dd = (s && s.data && typeof s.data === 'object') ? s.data : (s || {})
-            if (t === 'text') segs.push({ type: 'text', text: String(dd.text ?? '') })
-            else if (t === 'at') {
-              const qq = String(dd.qq ?? dd.uin ?? '')
-              if (qq === 'all') segs.push({ type: 'at', all: true })
-              else segs.push({ type: 'at', uin: Number(qq) || 0, name: dd.name })
-            } else if (t === 'face') segs.push({ type: 'face', id: Number(dd.id) || 0 })
-            /* 不支持的段必须如实失败：静默换成说明文字等于改动了用户要发的内容 */
-            else throw new Error(`转发节点暂不支持「${t || '未知'}」元素（当前支持 text/at/face），未发送`)
-          }
-        }
-        return {
-          uin: Number(d.uin ?? d.user_id) || 0,
-          name: String(d.name ?? d.nickname ?? ''),
-          time: Number(d.time) || undefined,
-          segments: segs
-        }
-      })
+      const nodes = parseForwardNodes(rawNodes)
+      if (p.reply) throw new Error('合并转发不能和引用同发：服务端会丢弃引用，请分两条发送')
       return {
         name: 'forwardSend',
         args: {

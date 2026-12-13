@@ -32,6 +32,23 @@ const UNSUPPORTED_PLACEHOLDER = {
   replyElement: 'reply'
 }
 
+/* 引用元素自带的原文预览：sourceMsgText 优先，其次 sourceMsgTextElems
+   （后者是元素数组，图片/表情只有占位字段，拼成 [图片] 这类文字）。 */
+export function replyPreviewText (rp) {
+  if (!rp) return ''
+  const direct = String(rp.sourceMsgText || '').trim()
+  if (direct) return direct.slice(0, 300)
+  const els = Array.isArray(rp.sourceMsgTextElems) ? rp.sourceMsgTextElems : []
+  let out = ''
+  for (const e of els) {
+    if (!e) continue
+    if (e.textElemContent) out += String(e.textElemContent)
+    else if (e.picElem) out += '[图片]'
+    else if (e.faceElem) out += '[表情]'
+  }
+  return out.trim().slice(0, 300)
+}
+
 /** 内核单个 element → OneBot 11 段。认不出的给 [未知类型:x] 占位，绝不丢段。 */
 /* NTQQ 的 at 是 textElement 的变体，靠 atType 区分。实测内核语义：
      atType=0 → 普通文本（atUid='0'、atNtUid=''）
@@ -96,17 +113,24 @@ function kernelElementToSegment (el, deps) {
   if (el.arkElement) return { type: 'json', data: { data: el.arkElement.toJson || '' } }
   if (el.replyElement) {
     const r = el.replyElement
-    const kid = String(r.replayMsgId || r.replyMsgId || r.originMsgId || '')
-    const data = { id: kid }
-    if (r.replayMsgSeq != null && r.replayMsgSeq !== '') data.seq = String(r.replayMsgSeq)
-    /* 被引用消息能查到就把内容一并报出去：id 换成 OneBot message_id（客户端可直接 get_msg），
-       再附 sender/text/time 供直接展示；查不到就保持内核 msgId 原样 */
+    /* 引用段里的消息 ID 在服务端常被抹成 0，原文只留在预览元素里：
+       id 查得到就换成 OneBot message_id，查不到不编造；正文取预览（含富消息占位） */
+    const head = String(r.replayMsgId || r.replyMsgId || r.originMsgId || '')
+    const kid = head && head !== '0' ? head : ''
+    const data = {}
+    if (r.replayMsgSeq != null && r.replayMsgSeq !== '' && r.replayMsgSeq !== '0') data.seq = String(r.replayMsgSeq)
     const q = kid && deps && deps.quotedLookup ? deps.quotedLookup(kid) : null
+    if (q && q.message_id) data.id = q.message_id
+    else if (kid) data.id = kid
+    else data.id = '0'
     if (q) {
-      if (q.message_id) data.id = q.message_id
       if (q.sender_uin || q.sender_nick) data.sender = { user_id: Number(q.sender_uin) || 0, nickname: String(q.sender_nick || '') }
       if (q.time) data.time = Math.floor(Number(q.time) / 1000)
       if (q.text) data.text = String(q.text).slice(0, 300)
+    }
+    if (!data.text) {
+      const pv = replyPreviewText(r)
+      if (pv) data.text = pv
     }
     return { type: 'reply', data }
   }

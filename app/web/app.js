@@ -796,12 +796,12 @@
         { key: 'path', label: '图片完整路径', kind: 'text', req: true,
           hint: '本机绝对路径，如 D:\\图片\\a.png。支持常见图片格式，单张 30MB 以内' }
       ] },
-      { name: 'msg_send_rich', desc: '发送富消息（文字/@/表情/图片/回复 混排）', op: 'sendRich', send: true, params: [
+      { name: 'msg_send_rich', desc: '发送富消息（文字/@/表情/图片/卡片/引用 混排）', op: 'sendRich', send: true, params: [
         { key: 'type', label: '目标类型', kind: 'kind', def: 'group' },
         { key: 'id', label: '群号', kind: 'group', when: 'group', req: true },
         { key: 'id', label: '好友 QQ 号', kind: 'friend', when: 'private', req: true },
         { key: 'segments', label: '消息段（JSON 数组）', kind: 'json', req: true,
-          hint: '按顺序拼成一条消息。例：[{"type":"text","text":"看这个 "},{"type":"at","uin":123456},{"type":"image","path":"D:\\\\图片\\\\a.png"},{"type":"face","id":14}]；回复用 {"type":"reply","seq":<消息seq>}' }
+          hint: '按顺序拼成一条消息，引用段自动排到最前。例：[{"type":"reply","id":"<消息ID>"},{"type":"text","text":"看这个 "},{"type":"image","path":"D:\\\\图片\\\\a.png"}]；引用也可用 {"type":"reply","seq":<序号>,"uin":<原发送者QQ>}；引用可配文字/图片/@/表情，卡片与合并转发不能和引用同发' }
       ] },
       { name: 'msg_recall', desc: '撤回指定消息', op: 'recall', params: [
         { key: 'id', label: '群号', kind: 'group', req: true,

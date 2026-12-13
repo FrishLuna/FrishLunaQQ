@@ -658,7 +658,7 @@ export async function sendRich ({ type = 'group', id, segments } = {}) {
   if (!target) return { ok: false, msg: (t === 'group' ? '群号' : '好友 QQ 号') + '必须是 5~12 位数字' }
   if (!segs.length) return { ok: false, msg: '消息段为空' }
   if (t === 'group' && isBlocked(target)) return { ok: false, msg: '该群已在禁止发送列表中' }
-  const map = { text: 'text', at: 'at', face: 'face', image: 'image', reply: 'reply' }
+  const map = { text: 'text', at: 'at', face: 'face', image: 'image', reply: 'reply', json: 'json', forward: 'forward' }
   for (const s of segs) {
     if (!s || !map[s.type]) return { ok: false, msg: `不支持的消息段：${s && s.type}` }
   }

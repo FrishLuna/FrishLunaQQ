@@ -15,7 +15,7 @@ import * as extended from './extended.js'
 import * as collection from './collection.js'
 import * as pushHook from './push-webhook.js'
 import * as groupNotice from './group-notice.js'
-import { normalizeRole } from './protocol/onebot11.js'
+import { normalizeRole, replyPreviewText } from './protocol/onebot11.js'
 import * as ob12 from './protocol/onebot12.js'
 
 export const events = new EventEmitter() // 'event' → 内核产生的 OneBot 11 事件
@@ -762,20 +762,26 @@ function elemsToSegments (elements) {
     else if (e.pttElement) out.push({ type: 'record', data: { file: String(e.pttElement.fileName ?? ''), file_size: num(e.pttElement.fileSize) } })
     else if (e.fileElement) out.push({ type: 'file', data: { file: String(e.fileElement.fileName ?? ''), file_size: num(e.fileElement.fileSize) } })
     else if (e.replyElement) {
-      /* 引用段带内容：OneBot id 查映射表，被引用的发送者/正文查本地落库 */
+      /* 引用段带内容：服务端常把消息 ID 抹成 0，正文靠引用元素自带的预览
+         （引用条上显示什么，这里就报什么，富消息是 [图片] 这类占位） */
       const rp = e.replyElement
-      const kid = String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || '')
-      const data = { seq: String(rp.replayMsgSeq ?? '') }
+      const head = String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || '')
+      const kid = head && head !== '0' ? head : ''
+      const data = { seq: String(rp.replayMsgSeq ?? ''), id: '0' }
       if (kid) {
-        const obId = msgid.fromKernelId(kid)
-        if (obId) data.id = obId
-        else data.id = kid
         const q = store.findMessageByKernelId(kid)
+        /* 映射表按账号建键，这里拿不到账号就回落到落库行的 message_id */
+        const obId = msgid.fromKernelId(kid) || (q && q.messageId) || null
+        data.id = obId || kid
         if (q) {
           if (q.senderUin || q.senderNick) data.sender = { user_id: Number(q.senderUin) || 0, nickname: String(q.senderNick || '') }
           if (q.time) data.time = Math.floor(Number(q.time) / 1000)
           if (q.text) data.text = String(q.text).slice(0, 300)
         }
+      }
+      if (!data.text) {
+        const pv = replyPreviewText(rp)
+        if (pv) data.text = pv
       }
       out.push({ type: 'reply', data })
     }
