@@ -2653,6 +2653,13 @@
     var uuid = String((a && (a.fileId || a.uuid)) || '')
     var parent = String((a && (a.folderId || '/')) || '/')
     if (!code || !uuid) throw new Error('需要群号 + 文件 ID')
+    var m = globalThis.__fl_media
+    if (m && typeof m.groupFileDelete === 'function') {
+      var bus = Number(a && (a.busId || a.busid || a.folderId)) || 102
+      return m.groupFileDelete({ id: code, fileId: uuid, busId: bus }).then(function (r) {
+        return '已删除群 ' + code + ' 的文件 ' + String(r.file_id).slice(0, 16) + '…'
+      })
+    }
     return withTimeout(rm().deleteGroupFile(code, uuid, parent), '删群文件', 15000).then(function (r) {
       var res = ((r && r.groupFileCommonResult) || {})
       if (Number(r && r.result) !== 0 || Number(res.retCode) !== 0) {

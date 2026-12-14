@@ -1616,6 +1616,43 @@
   }
   API.privateFile = function (a) { return doPrivateFile(a) }
 
+  /* ---------------- 群文件删除（0x6D6_3） ----------------
+   * 内核 deleteGroupFile 在旁挂会话不回执（恒超时），改走 OIDB 直发。
+   * 请求 OidbGroupFileReq.delete：groupUin(1) busId(3, 固定 102) fileId(5)；
+   * 响应 OidbGroupFileResp.delete：retCode(1) retMsg(2) clientWording(3)。 */
+  API.groupFileDelete = function (a) {
+    var code = String((a && a.id) || '')
+    var fileId = String((a && (a.fileId || a.uuid)) || '')
+    var busId = Number((a && a.busId) || 102)
+    if (!/^\d{5,12}$/.test(code)) return Promise.reject(new Error('群号无效：' + code))
+    if (!fileId) return Promise.reject(new Error('需要文件 ID'))
+    /* 列表返回的 fileId 带前导斜杠，服务端登记的是不带斜杠的 uuid，两种都试 */
+    var cands = fileId.charAt(0) === '/' ? [fileId.slice(1), fileId] : [fileId, '/' + fileId]
+    function attempt (fid) {
+      var req = cat(fUInt(1, Number(code)), fUInt(3, busId), fStr(5, fid))
+      var env = cat(fUInt(1, 0x6D6), fUInt(2, 3), fBytes(4, fBytes(4, req)), fUInt(12, 1))
+      return sso('OidbSvcTrpcTcp.0x6d6_3', env, { buffer: true }).then(function (rsp) {
+        var e = decode(rsp)
+        var body = first(e, 4)
+        if (!body) throw new Error('删除群文件没有返回数据体')
+        var del = first(decode(body), 4)
+        if (!del) throw new Error('删除群文件返回体缺 delete 段')
+        del = decode(del)
+        var ret = Number(first(del, 1) || 0)
+        if (ret) {
+          var err = new Error('删除群文件被拒绝（' + ret + '）' + utf8(first(del, 2)) + utf8(first(del, 3)))
+          err.retCode = ret
+          throw err
+        }
+        return { file_id: fid, busId: busId }
+      })
+    }
+    return attempt(cands[0]).catch(function (e) {
+      if (cands.length > 1) return attempt(cands[1])
+      throw e
+    })
+  }
+
   API.uploadFile = function (a) {
     return (a && a.type === 'group') ? doFile(a) : doPrivateFile(a)
   }
