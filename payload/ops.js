@@ -1197,6 +1197,8 @@
   var WRAPPER_OFFSETS = {
     '9.9.36-53644-x64': { send: 'C3EE2F', recv: '24A6355', resize: '77DE00' },
     '9.9.37-54395-x64': { send: 'C5927F', recv: '24CC2B5', resize: '78F800' },
+    /* 9.9.38 由 tools/qq-offsets.py 指纹定位：send/resize 原地未动，recv 后移 0xD0 */
+    '9.9.38-55398-x64': { send: 'C5927F', recv: '24CC385', resize: '78F800' },
     /* Linux（wrapper.node 是 3.2.32 内置同一份，RVA 按虚拟地址核对过：send 序言
        push r15/r14/rbx、recv 序言 push rbp）。Linux 版 initHook 只用前两参，
        resize 走 _Znwm 自分配，第三参留空。
