@@ -1198,7 +1198,12 @@
     '9.9.36-53644-x64': { send: 'C3EE2F', recv: '24A6355', resize: '77DE00' },
     '9.9.37-54395-x64': { send: 'C5927F', recv: '24CC2B5', resize: '78F800' },
     /* 9.9.38 由 tools/qq-offsets.py 指纹定位：send/resize 原地未动，recv 后移 0xD0 */
-    '9.9.38-55398-x64': { send: 'C5927F', recv: '24CC385', resize: '78F800' },
+    /* 9.9.38 的 wrapper.node 与 QQNT.dll 是两个模块，布局不能互推，按语义重新定位：
+       send = 全库唯一 napi_coerce_to_string 调用点所在参数转换器 (out, env, value)；
+       recv = RTTI «NodeISendSsoCmdReqCallback» 虚表槽 1（槽 0 是析构）；
+       resize = cmp rdx,0xF0 上限函数，+0x38 处 e8 → operator new。
+       该版本 recv 回调改为四参数 (impl, result, errMsg, buf)，故声明 recvStyle。 */
+    '9.9.38-55398-x64': { send: 'CA0A1F', recv: '253E63C', resize: '7ABC20', recvStyle: 'args' },
     /* Linux（wrapper.node 是 3.2.32 内置同一份，RVA 按虚拟地址核对过：send 序言
        push r15/r14/rbx、recv 序言 push rbp）。Linux 版 initHook 只用前两参，
        resize 走 _Znwm 自分配，第三参留空。
@@ -1276,7 +1281,7 @@
     var m = nativeHookMod()
     if (!m || typeof m.initHook !== 'function') { st.msg = '底层网络扩展模块加载失败'; return false }
     try {
-      st.ok = !!m.initHook(off.send, off.recv, off.resize)
+      st.ok = !!m.initHook(off.send, off.recv, off.resize, off.recvStyle || 'obj')
       if (!st.ok && typeof m.lastError === 'function') {
         var le = m.lastError()
         st.msg = le ? le : 'initHook 失败'

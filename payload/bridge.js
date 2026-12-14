@@ -454,6 +454,9 @@
           globalThis.__fl_poll_timer = null;
         }
         globalThis.__fl10 = null;
+        /* 原生 hook 的失败缓存跟着旧代码一起作废，否则改完偏移表重载也不会重试 */
+        globalThis.__fl_native_hook_state = null;
+        globalThis.__fl_hook_installed = false;
         /* ops.js 头部有 `if (globalThis.__fl_ops) return`，不清掉就永远不会重载 */
         globalThis.__fl_ops = null;
         globalThis.__fl_ops_meta = null;

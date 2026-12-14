@@ -98,6 +98,7 @@ static void *g_orig_send;              /* trampoline：原 send 函数 */
 static void *g_orig_recv;              /* trampoline：原 recv operator() */
 static void (*g_resize)(void *, size_t, int);   /* QQ 自己的字符串 resize */
 static void *(*g_qalloc)(size_t);   /* QQ 的 operator new（从 resize 内部 call 推导） */
+static int g_recv_style;            /* 0 = 旧布局 self+0x38，1 = 四参数 (impl,result,errMsg,buf) */
 
 static char g_err[256];
 
@@ -232,6 +233,21 @@ static size_t pi_insn_len(const unsigned char *p)
     /* lea r64, [rsp+disp8]: 48 8d modrm(mod=01,rm=100=SIB) sib disp8 */
     if (*p == 0x48 && p[1] == 0x8d && (p[2] & 0xC7) == 0x44 && p[3] != 0x25)
         return 5;
+    /* lea r64, [rsp+disp32]: 48 8d modrm(mod=10,rm=100=SIB) sib disp32 */
+    if (*p == 0x48 && p[1] == 0x8d && (p[2] & 0xC7) == 0x84)
+        return 8;
+    /* mov r/m64, imm32 (48 c7 /0)：栈保护初始化 [rbp+disp8] / [rsp+disp8]，
+       rbp/rsp 相对寻址，搬移后语义不变 */
+    if (*p == 0x48 && p[1] == 0xc7 && (p[2] & 0xC7) == 0x45)
+        return 8;
+    if (*p == 0x48 && p[1] == 0xc7 && (p[2] & 0xC7) == 0x85)
+        return 11;
+    /* mov [rbp+disp8], r64 (48 89 modrm(mod=01,rm=101)) */
+    if (*p == 0x48 && p[1] == 0x89 && (p[2] & 0xC7) == 0x45)
+        return 4;
+    /* mov [rbp+disp8], r32 (89 modrm(mod=01,rm=101)) */
+    if (*p == 0x89 && (p[1] & 0xC7) == 0x45)
+        return 3;
     /* mov r64, imm64 (48 b8+r imm64)：位置无关，可搬 */
     if (*p == 0x48 && (p[1] & 0xF8) == 0xB8)
         return 10;
@@ -445,9 +461,26 @@ static void *__cdecl takerps_cb(napi_env env, void *info)
     return out;
 }
 
-static void *__cdecl recv_detour(void *self)
+/* recv 侧有两种调用约定，由 initHook 第 4 个参数声明：
+ *   obj  —— 老版（<=9.9.37）：回调只收 self，result 在 self+0x18、回执串在 self+0x38
+ *   args —— 9.9.38 起：(impl, int result, errMsg, buf)，buf = {cap, size, data*}
+ * 无论哪种，四个寄存器一律原样透传，否则被 hook 的函数取不到 rdx/r8/r9。 */
+static void *__cdecl recv_detour(void *self, int result, void *a3, void *a4)
 {
-    if (self) {
+    if (g_recv_style == 1) {
+        const char *dp = NULL;
+        size_t sz = 0;
+        if (a4) {
+            size_t cap = *(size_t *)a4;
+            sz = *(size_t *)((char *)a4 + 8);
+            dp = (const char *)*(void **)((char *)a4 + 0x10);
+            if (!dp || !sz || sz > cap || sz > 0x100000)
+                sz = 0;
+        }
+        if (sz)
+            rsp_push(dp, sz);
+        plog("[recv] tid=%u impl=%p result=%d buf=%zu", (unsigned)GetCurrentThreadId(), self, result, sz);
+    } else if (self) {
         const char *rp = NULL;
         size_t rn = 0;
         if (qstr_safe((char *)self + 0x38, &rp, &rn))
@@ -456,7 +489,7 @@ static void *__cdecl recv_detour(void *self)
              (unsigned)GetCurrentThreadId(), self, (int)*(int32_t *)((char *)self + 0x18), rn);
     }
     if (g_orig_recv)
-        return ((void *(*)(void *))g_orig_recv)(self);
+        return ((void *(*)(void *, int, void *, void *))g_orig_recv)(self, result, a3, a4);
     return 0;
 }
 
@@ -518,11 +551,11 @@ static uintptr_t parse_hex(const char *s)
     return v;
 }
 
-/* initHook(sendRva, recvRva, resizeRva) —— 三个 hex 字符串 */
+/* initHook(sendRva, recvRva, resizeRva[, recvStyle]) —— 三个 hex 字符串 + 可选风格 */
 static napi_value __cdecl inithook_cb(napi_env env, void *info)
 {
-    napi_value argv[3];
-    size_t argc = 3;
+    napi_value argv[4];
+    size_t argc = 4;
     bool okres = false;
     napi_value ret = NULL;
 
@@ -546,6 +579,17 @@ static napi_value __cdecl inithook_cb(napi_env env, void *info)
         if (!send_rva || !recv_rva || !resize_rva) {
             seterr("RVA 解析失败: send=%s recv=%s resize=%s", buf[0], buf[1], buf[2]);
             goto out;
+        }
+        /* 第 4 个参数可选：args 表示 recv 回调是四参数新约定 */
+        g_recv_style = 0;
+        if (argc >= 4) {
+            char sty[16] = {0};
+            size_t sn = 0;
+            if (N.get_value_string_utf8(env, argv[3], NULL, 0, &sn) == napi_ok && sn > 0 && sn < sizeof(sty)) {
+                N.get_value_string_utf8(env, argv[3], sty, sizeof(sty), NULL);
+                if (sty[0] == 'a' && sty[1] == 'r')
+                    g_recv_style = 1;
+            }
         }
 
         if (InterlockedCompareExchange(&g_installed, 1, 0) != 0) {
