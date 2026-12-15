@@ -1275,6 +1275,12 @@ async function handleActionInner (action, params, echo) {
     try { d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { d = null }
     const hit = shapeRead('get_group_list', d).find((g) => g.group_id === want)
     if (!hit) return base('failed', 1404, null, `群 ${want} 不在本号群列表里`)
+    /* 内核整表只给当前人数，上限被填成了 member_count；单群用 0x88D_0 补真上限 */
+    try {
+      const raw = await flash.oidb(0x88d, 0, Buffer.from(groupDetailReqHex(want), 'hex'))
+      const detail = parseGroupDetail(raw.toString('hex'))
+      if (detail && detail.max_member_count) hit.max_member_count = detail.max_member_count
+    } catch { /* 详情取不到就保留整表值 */ }
     return base('ok', 0, hit, '')
   }
   /* 群详情扩展：走 OIDB 0x88D_0 直读，能覆盖未加入的群与整表没有的等级/建群时间/权限位。 */

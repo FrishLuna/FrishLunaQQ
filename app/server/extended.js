@@ -378,21 +378,30 @@ function yyyymmdd (d = new Date()) {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** 群今日打卡名单：qun.qq.com trpc 接口；rank 服务端是 1,3,5… 歪刻度，需按 (r-1)/2+1 去偏 */
+/** 群今日打卡名单：qun.qq.com trpc 接口；rank 服务端是 1,3,5… 歪刻度，需按 (r-1)/2+1 去偏。
+ *  g_tk 只认 p_skey 算的（换 skey 算直接 403）；群今日无人打卡时服务端回 {page:[{offset,total:0}]}
+ *  （没有 infos 键）——这是正常空结果，不是登录态失效。 */
 export async function groupSignedList (groupId) {
   const g = String(Number(groupId) || '')
   if (!g || g === '0') throw new Error('缺少 group_id')
   const { cookie, bkn, uin } = await qunCookie()
   const res = await fetch(`https://qun.qq.com/v2/signin/trpc/GetDaySignedList?g_tk=${bkn}`, {
     method: 'POST',
-    headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    headers: { Cookie: cookie, 'Content-Type': 'application/json', Referer: 'https://qun.qq.com/', Origin: 'https://qun.qq.com' },
     body: JSON.stringify({ dayYmd: yyyymmdd(), offset: 0, limit: 100, uid: uin, groupId: g }),
     signal: AbortSignal.timeout(20000)
   })
   if (!res.ok) throw new Error(`打卡名单请求失败：HTTP ${res.status}`)
   const data = await res.json().catch(() => null)
-  const infos = data && data.response && data.response.page && data.response.page[0] && data.response.page[0].infos
-  if (!infos) throw new Error('拿不到打卡名单（多半是 cookie 过期或群今日无人打卡）')
+  if (!data) throw new Error('打卡名单响应不是 JSON')
+  const ret = (data.response && data.response.ret) || null
+  if (data.retCode || (ret && ret.code && ret.code !== 'Succ')) {
+    throw new Error(`打卡名单被拒：${data.retCode || ''} ${(ret && ret.code) || ''} ${(ret && ret.msg) || ''}`.trim())
+  }
+  const page = data.response && data.response.page && data.response.page[0]
+  if (!page) throw new Error('打卡名单响应缺少 page')
+  const infos = Array.isArray(page.infos) ? page.infos : []
+  if (Number(page.total) > 0 && !infos.length) throw new Error(`打卡名单有 ${page.total} 条但没解析到 infos`)
   return infos.map((x) => ({
     user_id: Number(x.uid),
     nick: String(x.uidGroupNick || ''),

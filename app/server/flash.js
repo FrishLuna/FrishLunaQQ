@@ -74,6 +74,13 @@ function rd (buf) {
     f (n) { const a = fields.get(n); return a && a.length ? a[a.length - 1] : null },
     all (n) { return fields.get(n) || [] },
     num (n) { const v = this.f(n); return v != null ? Number(v) : 0 },
+    /* 有符号 64 位字段（retCode 等）：服务端用 -1 报错时 varint 是 2^64-1，
+       Number() 会变成 18446744073709552000，报错文案里完全看不出是什么码 */
+    snum (n) {
+      const v = this.f(n)
+      if (v == null) return 0
+      return typeof v === 'bigint' && v >= 0x8000000000000000n ? Number(BigInt.asIntN(64, v)) : Number(v)
+    },
     str (n) { const v = this.f(n); if (v == null) return ''; if (typeof v === 'bigint') return v.toString(); return Buffer.from(v).toString('utf8') }
   }
 }
@@ -1004,7 +1011,7 @@ export async function groupFileList ({ group, folder = '/', start = 0, count = 5
   const listBuf = view.f(2)
   if (!listBuf) return { items: [], is_end: true }
   const list = rd(listBuf)
-  const retCode = list.num(1)
+  const retCode = list.snum(1)
   if (retCode) throw new Error('群文件列表被拒（' + retCode + '）' + list.str(2))
   const items = []
   for (const itBuf of list.all(5)) {
@@ -1061,7 +1068,7 @@ export async function groupFileUrl ({ group, file_id: fileId, bus_id: busId = 10
   const dlBuf = resp.f(3)
   if (!dlBuf) throw new Error('群文件链接响应缺 download 体')
   const dl = rd(dlBuf)
-  const retCode = dl.num(1)
+  const retCode = dl.snum(1)
   if (retCode) throw new Error('群文件链接被拒（' + retCode + '）' + dl.str(2) + dl.str(3))
   const dns = dl.str(5) || dl.str(4)
   const keyBuf = dl.f(6)
@@ -1098,7 +1105,7 @@ export async function groupFileRename ({ group, file_id: fileId, new_name: newNa
   const rnBuf = resp.f(5)
   if (!rnBuf) throw new Error('重命名响应缺 rename 体')
   const rn = rd(rnBuf)
-  const retCode = rn.num(1)
+  const retCode = rn.snum(1)
   if (retCode) throw new Error('重命名被拒（' + retCode + '）' + rn.str(2) + rn.str(3))
   return { file_id: String(fileId), old_name: '', new_name: name }
 }
