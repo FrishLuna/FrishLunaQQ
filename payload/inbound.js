@@ -311,7 +311,16 @@
     for (var i = 0; i < args.length && i < 4; i++) {
       var a = args[i]
       if (a === null || a === undefined) { shape.push(String(a)); continue }
-      if (Array.isArray(a)) { shape.push('array(' + a.length + ')'); continue }
+      if (Array.isArray(a)) {
+        var inner = ''
+        if (a.length && a[0] && typeof a[0] === 'object') {
+          var ik = []
+          try { ik = Object.keys(a[0]) } catch (e) {}
+          inner = 'first{' + ik.slice(0, 24).join(',') + '}'
+        }
+        shape.push('array(' + a.length + ')' + inner)
+        continue
+      }
       if (typeof a === 'object') {
         var ks = []
         try { ks = Object.keys(a) } catch (e) {}
@@ -462,7 +471,9 @@
           senderUid: sender,
           role: _mr ? _mr.role : '',
           title: _mr ? _mr.title : '',
-          nick: String(m.sendMemberName || m.sendNickName || (globalThis.__fl_profile && globalThis.__fl_profile[sender] && globalThis.__fl_profile[sender].nick) || ''),
+          /* 昵称是昵称、名片单列：事件 sender.nickname 要昵称，名片走 card */
+          card: String(m.sendMemberName || ''),
+          nick: String(m.sendNickName || m.sendMemberName || (globalThis.__fl_profile && globalThis.__fl_profile[sender] && globalThis.__fl_profile[sender].nick) || ''),
           /* 正文不裁剪：剪了之后 OneBot 事件和消息库都永久丢失后半截，只在显示层遮挡 */
           text: parts.join(''),
           segments: segs,

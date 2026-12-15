@@ -217,7 +217,8 @@ export function toMessageEvent (msg, deps) {
     font: 0,
     sender: {
       user_id: userQq,
-      nickname: msg.sendMemberName || msg.sendNickName || '',
+      /* 与 get_msg / 历史同一口径：nickname 是昵称，群名片单列在 card */
+      nickname: msg.sendNickName || msg.sendMemberName || '',
       card: isGroup ? (msg.sendMemberName || '') : undefined,
       role: isGroup ? normalizeRole(msg.role) : undefined,
       /* 成员自定义头衔：OneBot v11 无标准字段，按扩展键透出，标准客户端忽略即可 */
@@ -234,15 +235,22 @@ export function toRecallEvent (args, deps) {
   const first = list[0]
   if (!first || !first.msgId) return null
   const isGroup = Number(first.chatType) === 2
-  return {
+  const groupId = isGroup ? Number(first.peerUid) : undefined
+  if (isGroup && (!Number.isSafeInteger(groupId) || groupId <= 0)) return null
+  const senderQq = deps.toQq ? (deps.toQq(first.senderUid) || deps.toQq(first.operatorUid)) : null
+  const operatorQq = isGroup && first.operatorUid && deps.toQq ? deps.toQq(first.operatorUid) : null
+  const out = {
     post_type: 'notice',
     notice_type: isGroup ? 'group_recall' : 'friend_recall',
     self_id: deps.selfId,
     time: Math.floor(Date.now() / 1000),
-    group_id: isGroup ? Number(first.peerUid) : undefined,
-    user_id: deps.toQq ? deps.toQq(first.operatorUid || first.senderUid) : null,
+    group_id: groupId,
+    /* OneBot 口径：user_id 是原消息发送者，operator_id 是执行撤回的人 */
+    user_id: senderQq,
     message_id: deps.toOneBotId(first.msgId)
   }
+  if (operatorQq) out.operator_id = operatorQq
+  return out
 }
 
 /** 戳一戳 → notice.notify.poke */

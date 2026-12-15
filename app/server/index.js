@@ -436,7 +436,7 @@ function feedKernelFromPayload (ev) {
       /* 有真 QQ 号就一起带上，转换器优先用它，不必再反查 */
       senderUin: inUin,
       senderUid: inUid || inUin,
-      sendMemberName: String(ev.nick || ''),
+      sendMemberName: String(ev.card != null ? ev.card : (ev.nick || '')),
       sendNickName: String(ev.nick || ''),
       /* payload 从成员列表缓存查出的角色/头衔，没查到就是空串 */
       role: String(ev.role || ''),
