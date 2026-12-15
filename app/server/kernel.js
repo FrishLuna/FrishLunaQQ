@@ -206,6 +206,32 @@ function parseForwardNodes (rawNodes) {
   })
 }
 
+/* OneBot v11 CQ 码字符串：`[CQ:type,k=v,...]`，文本里的 & [ ] , 转义成 &amp; &#91; &#93; &#44; */
+function cqUnescape (s) {
+  return String(s).replace(/&#91;/g, '[').replace(/&#93;/g, ']').replace(/&#44;/g, ',').replace(/&amp;/g, '&')
+}
+function parseCqString (str) {
+  const out = []
+  const re = /\[CQ:([A-Za-z0-9_]+)((?:,[^\]]*)?)\]/g
+  let last = 0
+  let m
+  while ((m = re.exec(str))) {
+    if (m.index > last) out.push({ type: 'text', data: { text: cqUnescape(str.slice(last, m.index)) } })
+    const data = {}
+    const rest = m[2] || ''
+    if (rest) {
+      for (const kv of rest.slice(1).split(',')) {
+        const i = kv.indexOf('=')
+        if (i > 0) data[kv.slice(0, i)] = cqUnescape(kv.slice(i + 1))
+      }
+    }
+    out.push({ type: m[1], data })
+    last = re.lastIndex
+  }
+  if (last < str.length) out.push({ type: 'text', data: { text: cqUnescape(str.slice(last)) } })
+  return out
+}
+
 function translate (action, params) {
   const p = params || {}
   switch (action) {
@@ -215,13 +241,16 @@ function translate (action, params) {
       if (blockedHit(p)) throw new Error(`群 ${p.group_id} 已在禁止发送名单中，消息未发送`)
       const isGroup = p.message_type === 'group' || p.group_id !== undefined
       const peer = buildPeer(p)
+      /* CQ 码字符串先拆成段数组，后面走同一套段翻译（纯文本串没有 [CQ: 时保持原样） */
+      let msgVal = p.message
+      if (typeof msgVal === 'string' && msgVal.indexOf('[CQ:') >= 0) msgVal = parseCqString(msgVal)
       /* OneBot 消息段数组（含图片/@/表情/回复）走富消息通道；
          纯文本仍走老的 send —— 那条链路最稳，不为了统一去动它。 */
-      if (Array.isArray(p.message)) {
+      if (Array.isArray(msgVal)) {
         const segs = []
         const arkEls = []
         const fwdNodes = []
-        for (const s of p.message) {
+        for (const s of msgVal) {
           if (typeof s === 'string') { segs.push({ type: 'text', text: s }); continue }
           const t = s && s.type
           /* 两种形状都收：OneBot 的 {type,data:{...}} 和实验台的 {type,...扁平} */
@@ -379,10 +408,10 @@ function translate (action, params) {
           type: isGroup ? 'group' : 'private',
           id: p.group_id ?? p.user_id,
           /* OneBot 标准字段是 message，lab 层传的也是 message，两个都收 */
-          text: p.text ?? (Array.isArray(p.message)
-            ? p.message.map((s) => (typeof s === 'string' ? s : String((s && s.data && s.data.text) ?? ''))).join('')
-            : p.message),
-          message: p.message,
+          text: p.text ?? (Array.isArray(msgVal)
+            ? msgVal.map((s) => (typeof s === 'string' ? s : String((s && s.data && s.data.text) ?? ''))).join('')
+            : msgVal),
+          message: msgVal,
           peer // 私聊要用 u_ uid 当 peerUid，见 buildPeer
         }
       }
