@@ -831,6 +831,40 @@ function elemsToSegments (elements) {
   return out
 }
 
+/* 群人数上限（0xFE5_2）：内核整表只回当前人数，上限被填成同一个值。
+   一次拉全量群列表拿每个群的 memberMax，缓存 5 分钟避免每次查询都拉全量。 */
+let groupLimitCache = { at: 0, map: null }
+async function groupMemberLimits () {
+  if (groupLimitCache.map && Date.now() - groupLimitCache.at < 5 * 60 * 1000) return groupLimitCache.map
+  const c1 = []
+  for (let f = 1; f <= 32; f++) flash.pv(c1, f, 1, true)
+  flash.pv(c1, 5001, 1, true)
+  const c2 = []
+  flash.pv(c2, 3, 1, true)
+  const c3 = []
+  flash.pv(c3, 5, 1, true)
+  flash.pv(c3, 6, 1, true)
+  const cfg = []
+  flash.pb(cfg, 1, Buffer.from(c1), true)
+  flash.pb(cfg, 2, Buffer.from(c2), true)
+  flash.pb(cfg, 3, Buffer.from(c3), true)
+  const body = []
+  flash.pb(body, 1, Buffer.from(cfg), true)
+  const buf = await flash.oidb(0xfe5, 2, Buffer.from(body), true)
+  const top = flash.rd(buf)
+  const map = new Map()
+  for (const gb of top.all(2)) {
+    const g = flash.rd(gb)
+    const uin = g.num(3)
+    const infob = g.f(4)
+    if (!uin || !infob) continue
+    const max = flash.rd(infob).num(3)
+    if (max > 0) map.set(uin, max)
+  }
+  if (map.size) groupLimitCache = { at: Date.now(), map }
+  return map
+}
+
 function segsToRaw (segs) {
   return segs.map((s) => {
     if (s.type === 'text') return s.data?.text ?? ''
@@ -899,7 +933,7 @@ function shapeRead (action, d, params) {
           last_msg: String(r.last_text ?? r.last_msg ?? ''),
           message_id: String(r.msgId ?? r.message_id ?? ''),
           msg_seq: String(r.msgSeq ?? r.msg_seq ?? ''),
-          time: num(r.msgTime ?? r.time)
+          time: (() => { const t = num(r.msgTime ?? r.time); return t > 1e12 ? Math.floor(t / 1000) : t })()
         }
       })
     /* get_msg：内核回的是整条原始消息 JSON（payload getMsg） */
@@ -1359,7 +1393,19 @@ async function handleActionInner (action, params, echo) {
     const qq = num(params.user_id ?? params.qq)
     if (!qq) return base('failed', 1400, null, '缺少 user_id')
     /* v12 get_user_info 要求 user_name/user_remark 字段；v11 名字一并保留 */
-    if (qq === kernel.getSelfId()) return base('ok', 0, { user_id: qq, nickname: '', user_name: '', user_remark: '', sex: 'unknown', age: 0 }, '')
+    if (qq === kernel.getSelfId()) {
+      if (!selfNick) {
+        try {
+          const lr = await kernel.call('get_login_info', {}, 8000)
+          if (lr.ok) {
+            const lj = typeof lr.ret === 'string' ? JSON.parse(lr.ret) : lr.ret
+            if (lj && lj.nick) selfNick = String(lj.nick)
+          }
+        } catch { /* 取不到昵称就留空 */ }
+      }
+      const nick = selfNick || ''
+      return base('ok', 0, { user_id: qq, nickname: nick, user_name: nick, remark: '', user_remark: '', sex: 'unknown', age: 0 }, '')
+    }
     const r = await kernel.call('get_friend_list', {}, 15000)
     if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
     let d = null
@@ -2506,6 +2552,12 @@ async function handleActionInner (action, params, echo) {
           })
         } catch { /* 映射失败保留原样，不阻塞回执 */ }
       }
+    } else if (action === 'get_group_list') {
+      data = shapeRead(action, data, params)
+      try {
+        const lim = await groupMemberLimits()
+        if (lim.size) data = data.map((g) => (lim.get(g.group_id) ? { ...g, max_member_count: lim.get(g.group_id) } : g))
+      } catch { /* 上限查询失败保留原值 */ }
     } else {
       data = shapeRead(action, data, params)
     }

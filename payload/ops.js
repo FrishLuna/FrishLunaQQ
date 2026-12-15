@@ -826,7 +826,9 @@
     var ms = svc('getMsgService')
     var isGroup = String((a && a.type) || 'group') !== 'private'
     var peer = String((a && a.id) || '')
-    var n = Math.max(1, Math.min(50, Number((a && a.count) || 20)))
+    var n = Number(a && a.count)
+    if (!(n > 0)) n = 20
+    n = Math.min(50, Math.floor(n))
     if (!peer) throw new Error('缺少群号 / 好友号')
     var body = { chatType: isGroup ? 2 : 1, peerUid: peer, guildId: '' }
     return new Promise(function (resolve, reject) {
