@@ -22,6 +22,8 @@
 
 ---
 
+<picture><img align="right" src="assets/readme/mascot.png" width="30%" alt="露娜 · FrishLuna 看板娘"></picture>
+
 FrishLuna 给正在运行的 QQNT 客户端做一台"旁挂式"控制台：不改安装目录、不替换客户端，
 通过注入一个很小的 C 载荷拿到进程内的执行权，把消息收发、群管理、媒体上传、空间动态这些
 能力整理成统一的调用接口，再由内置的 OneBot v11 协议端暴露给本机任何程序。

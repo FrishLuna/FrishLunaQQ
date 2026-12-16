@@ -122,11 +122,12 @@ svg {
   display: grid;
   place-items: center;
   border-radius: 13px;
-  background: linear-gradient(160deg, var(--accent-soft), transparent);
+  background: #f4f1ff;
   border: 1px solid var(--border-soft);
   margin-bottom: 10px;
+  overflow: hidden;
 }
-.logo svg { width: 24px; height: 24px; fill: none; stroke: none; }
+.logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .nav {
   display: flex;
