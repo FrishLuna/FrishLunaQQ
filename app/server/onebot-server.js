@@ -1112,6 +1112,105 @@ async function fillMediaReceipt (data, params) {
   return data
 }
 
+/* 自己发出的消息 QQ 只推给对方、不回推本端，外部 OneBot 框架看不到本号发的内容。
+   发送成功后延迟回读会话历史，命中这条就合成标准 message_sent 事件补发。
+   开关 config.messageSentEcho（默认开）；回读不到静默放弃，不影响发送回执。 */
+let sentEchoEnabled = true
+const sentEchoSeen = new Map() // 已补发的内核 msgId → 补发时刻，并发回读时防重复广播
+const SENT_ECHO_DELAYS = [700, 1600, 3200, 5500]
+const SENT_ECHO_ACTIONS = new Set([
+  'send_msg', 'send_group_msg', 'send_private_msg', 'send_image', 'send_video', 'send_record', 'send_xml'
+])
+
+function markSentEcho (kid) {
+  const now = Date.now()
+  sentEchoSeen.set(kid, now)
+  if (sentEchoSeen.size > 500) {
+    for (const [k, t] of sentEchoSeen) if (now - t > 10 * 60 * 1000 || sentEchoSeen.size > 500) sentEchoSeen.delete(k)
+  }
+}
+
+/** 历史原始行 → OneBot message_sent 事件（字段口径与 shapeRead 历史一致，message_id 可直接用于撤回/查询） */
+function sentEchoEvent (m, isGroup, peer, selfId) {
+  const shaped = shapeRead(isGroup ? 'get_group_msg_history' : 'get_friend_msg_history', [m],
+    isGroup ? { group_id: peer } : { user_id: peer })[0]
+  if (!shaped) return null
+  const ev = {
+    post_type: 'message_sent',
+    message_type: isGroup ? 'group' : 'private',
+    sub_type: isGroup ? 'normal' : 'friend',
+    self_id: selfId,
+    time: num(m.time) || Math.floor(Date.now() / 1000),
+    message_id: shaped.message_id,
+    user_id: selfId,
+    message: shaped.message,
+    raw_message: shaped.raw_message,
+    font: 0,
+    sender: { ...shaped.sender, user_id: selfId }
+  }
+  if (isGroup) ev.group_id = num(peer)
+  else ev.target_id = num(peer)
+  return ev
+}
+
+/* 自测注入点：验证 message_sent 事件形状与映射注册 */
+export function _sentEchoForTest (m, isGroup, peer, selfId) {
+  return sentEchoEvent(m, isGroup, peer, selfId)
+}
+
+/** 回读一次历史找刚发的消息；找到（或已补发过）返回 true */
+async function echoSentOnce (params, kernelId, startedAt) {
+  const isGroup = params && params.group_id !== undefined && params.group_id !== null
+  const peer = String((params && (params.group_id ?? params.user_id)) ?? '')
+  if (!peer) return true
+  const selfId = num((params && params.self_id) || kernel.getSelfId())
+  if (!selfId) return false
+  let arr = null
+  try {
+    const r = await kernel.call(isGroup ? 'get_group_msg_history' : 'get_friend_msg_history',
+      isGroup ? { group_id: peer, count: 10 } : { user_id: peer, count: 10 }, 15000)
+    if (r.ok) { try { arr = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { arr = null } }
+  } catch { arr = null }
+  if (!Array.isArray(arr) || !arr.length) return false
+  let hit = null
+  if (kernelId) hit = arr.find((m) => String(m.msgId || '') === String(kernelId)) || null
+  if (!hit) {
+    /* 回执没带内核 id：按「自己发的、发送时刻之后、未补发过」取 msgSeq 最大一条 */
+    const mine = arr.filter((m) => num(m.uin) === selfId && num(m.recallTime) === 0 &&
+      String(m.msgId || '') && !sentEchoSeen.has(String(m.msgId)) &&
+      (num(m.time) * 1000) >= startedAt - 120000)
+    for (const m of mine) if (!hit || num(m.msgSeq) > num(hit.msgSeq)) hit = m
+  }
+  if (!hit) return false
+  const kid = String(hit.msgId || '')
+  if (!kid) return false
+  if (sentEchoSeen.has(kid)) return true
+  if (num(hit.recallTime) > 0) return true
+  markSentEcho(kid)
+  const ev = sentEchoEvent(hit, isGroup, peer, selfId)
+  if (!ev) return true
+  broadcast(ev)
+  events.emit('event', ev)
+  return true
+}
+
+/** 发送成功后按延迟表重试回读，直到命中或放弃 */
+function scheduleSentEcho (action, params, kernelId) {
+  if (!sentEchoEnabled || !SENT_ECHO_ACTIONS.has(action)) return
+  if (!params || (params.group_id == null && params.user_id == null)) return
+  const startedAt = Date.now()
+  let i = 0
+  const tick = () => {
+    if (i >= SENT_ECHO_DELAYS.length) return
+    const wait = SENT_ECHO_DELAYS[i++]
+    const t = setTimeout(() => {
+      echoSentOnce(params, kernelId, startedAt).then((done) => { if (!done) tick() }, () => tick())
+    }, wait)
+    if (t && t.unref) t.unref()
+  }
+  tick()
+}
+
 async function handleAction (action, params, echo) {
   /* OneBot 允许用 self_id 指定目标账号：专用分支不走通用 translate，
      这里把整个请求绑定到该账号，避免「指定 B 却操作了 A」 */
@@ -2541,6 +2640,7 @@ async function handleActionInner (action, params, echo) {
       // payload 能带真内核 msgId（getLatestDbMsgs 回读），
       // 顺手注册进映射表，客户端拿 message_id 就能直接 delete_msg。
       data = await fillMediaReceipt(data, params)
+      const sentKernelId = data && /^\d{15,}$/.test(String(data.message_id ?? '')) ? String(data.message_id) : ''
       data = typeof data === 'object' && data && data.message_id !== undefined ? data : { message_id: undefined, raw: data }
       if (data && data.message_id && /^\d{15,}$/.test(String(data.message_id))) {
         try {
@@ -2552,6 +2652,8 @@ async function handleActionInner (action, params, echo) {
           })
         } catch { /* 映射失败保留原样，不阻塞回执 */ }
       }
+      /* 延迟回读补发 message_sent：外部框架才能看到本号发出的消息 */
+      scheduleSentEcho(action, params, sentKernelId)
     } else if (action === 'get_group_list') {
       data = shapeRead(action, data, params)
       try {
@@ -3120,6 +3222,7 @@ function apiRequestHandler (entry) {
  */
 export async function start (opts = {}) {
   if (running) return { ok: true, httpPort }
+  if (opts.messageSentEcho !== undefined) sentEchoEnabled = opts.messageSentEcho !== false
   eventFormat = ob12.resolveFormat(opts.eventFormat) || 'v11'
   /* 启动迁移：新矩阵是空的而旧字段有值（老配置升级场景）→ 用旧字段生成矩阵 */
   /* 矩阵分支必须把统一令牌带上：normalizeNetwork 只处理连接条目、不返回 token，
@@ -3182,6 +3285,7 @@ export function stop () {
  */
 export async function applyConfig (opts = {}) {
   if (!running) return { ok: false }
+  if (opts.messageSentEcho !== undefined) sentEchoEnabled = opts.messageSentEcho !== false
   const wantFmt = ob12.resolveFormat(opts.eventFormat)
   if (wantFmt) {
     eventFormat = wantFmt

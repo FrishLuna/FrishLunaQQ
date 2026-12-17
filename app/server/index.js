@@ -703,6 +703,7 @@ function publicConfig (cfg) {
     obServerPort: cfg.obServerPort,
     obServerToken: cfg.obServerToken,
     obEventFormat: cfg.obEventFormat || 'v11',
+    messageSentEcho: cfg.messageSentEcho !== false,
     obServerReverse: cfg.obServerReverse,
     obServerPost: cfg.obServerPost,
     obBindHost: cfg.obBindHost || '127.0.0.1',
@@ -1224,7 +1225,7 @@ function createServer () {
         if (!body) return json(res, 400, { ok: false })
         const patch = {}
         for (const k of ['port', 'qqExe', 'autoStartQQ', 'autoInject', 'cmdPrefix', 'blockedGroups', 'theme', 'host',
-          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork', 'obEventFormat']) {
+          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork', 'obEventFormat', 'messageSentEcho']) {
           if (k in body) patch[k] = body[k]
         }
         if ('obBindHost' in patch) {
@@ -1267,9 +1268,9 @@ function createServer () {
         /* 协议端相关改动热应用，外部客户端（AstrBot 等）不用等面板重启。
            注意：热更新失败时配置确实已落盘，所以要报 ok:true + warn，不能假装没发生。 */
         let obWarn = ''
-        if ('obServerPort' in patch || 'obServerToken' in patch || 'obServerReverse' in patch || 'obServerPost' in patch || 'obBindHost' in patch || 'obNetwork' in patch || 'obEventFormat' in patch) {
+        if ('obServerPort' in patch || 'obServerToken' in patch || 'obServerReverse' in patch || 'obServerPost' in patch || 'obBindHost' in patch || 'obNetwork' in patch || 'obEventFormat' in patch || 'messageSentEcho' in patch) {
           try {
-            await obServer.applyConfig({ httpPort: next.obServerPort, token: next.obServerToken, reverseUrls: next.obServerReverse, postUrls: next.obServerPost, bindHost: next.obBindHost || '127.0.0.1', network: next.obNetwork, eventFormat: next.obEventFormat })
+            await obServer.applyConfig({ httpPort: next.obServerPort, token: next.obServerToken, reverseUrls: next.obServerReverse, postUrls: next.obServerPost, bindHost: next.obBindHost || '127.0.0.1', network: next.obNetwork, eventFormat: next.obEventFormat, messageSentEcho: next.messageSentEcho !== false })
           } catch (e) {
             obWarn = String((e && e.message) || e)
             bus.warn('onebot', '对接服务重载失败: ' + obWarn)
@@ -1468,7 +1469,8 @@ async function main () {
       postUrls: Array.isArray(cfg.obServerPost) ? cfg.obServerPost : [],
       bindHost: cfg.obBindHost || '127.0.0.1',
       network: cfg.obNetwork,
-      eventFormat: cfg.obEventFormat
+      eventFormat: cfg.obEventFormat,
+      messageSentEcho: cfg.messageSentEcho !== false
     })
     bus.ok('onebot', '机器人对接服务已就绪（网络连接按下方矩阵逐个开启）' + (cfg.obServerToken ? '' : '（未设统一令牌，仅回环）'))
     pushHook.announce()

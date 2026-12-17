@@ -32,6 +32,8 @@ export const DEFAULTS = {
   obServerToken: '',
   /** 事件推送格式：v11（默认）/ v12 / both；单条连接可在网络矩阵里各自覆盖 */
   obEventFormat: 'v11',
+  /** 发送后延迟回读历史，补发 message_sent 事件（外部框架可见本号发的消息）；关掉就回到「只推收到的」 */
+  messageSentEcho: true,
   obServerReverse: [],
   obServerPost: [],
   /**

@@ -595,7 +595,7 @@ console.log('[9] 回归护栏（批踢不丢回执 / 分页标记 / 上报计数
   /* 上报失败计数要有上限，失效 url 不能永久驻留 */
   ok(/POST_TRIES_MAX/.test(src) && /bumpPostTries\(url\)/.test(src), 'postTries 有上限且走统一递增')
   /* send_ 回执注册映射必须带 account，与历史消息口径一致 */
-  ok(/action\.startsWith\('send_'\)[\s\S]{0,800}?account: kernel\.getSelfId\(\)/.test(src), 'send_ 回执映射带 account 前缀')
+  ok(/action\.startsWith\('send_'\)[\s\S]{0,1600}?account: kernel\.getSelfId\(\)/.test(src), 'send_ 回执映射带 account 前缀')
 }
 
 console.log('[10] OIDB 回执串包防护（并发 SSO 串行化）')
@@ -630,7 +630,7 @@ console.log('[11] 媒体 rkey 类型推断（silk 语音不能签成图片）')
   const src = fs11.readFileSync(p11.join(root11, 'app/server/media-dl.js'), 'utf8')
   ok(/function kindOf/.test(src), 'media-dl 有 kindOf')
   ok(/\|amr\|silk\|slk\|/.test(src), 'extOf 认 .silk（QQ 语音真实后缀）')
-  ok(/downloadTo \(signedUrl, \{ name, ext, kind \}/.test(src), 'downloadTo 接受 kind')
+  ok(/downloadTo \(signedUrl, \{ name, ext, kind/.test(src), 'downloadTo 接受 kind')
   ok(/const kind = kindOf\(url\)/.test(src), 'downloadFile 按后缀推 kind')
   const extOf = (u) => { const m = String(u || '').match(/\.(jpe?g|png|gif|webp|bmp|mp4|amr|silk|slk|mp3|sil|wav)(?:[?&]|$)/i); return m ? m[1].toLowerCase() : '' }
   const kindOf = (url, ext) => { const e = String(ext || extOf(url, '') || '').toLowerCase(); if (e === 'mp4') return 'video'; if (['amr', 'silk', 'slk', 'sil', 'mp3', 'wav'].includes(e)) return 'record'; return 'image' }
@@ -687,6 +687,36 @@ console.log('[13] 群公告 action + set_restart + 测试端口健壮性')
   ok(m.send_to_new_members === false, '普通公告不误判为新成员公告')
   const tst = fs13.readFileSync(p13.join(root13, 'tools/protocol-selftest.mjs'), 'utf8')
   ok(/const testPort = await new Promise/.test(tst), '测试端口改为系统分配（避开 Windows 排除区）')
+}
+console.log('[14] 自己发的消息回显（发送后延迟回读历史 → message_sent）')
+{
+  const fs14 = await import('node:fs')
+  const p14 = await import('node:path')
+  const u14 = await import('node:url')
+  const root14 = p14.join(p14.dirname(u14.fileURLToPath(import.meta.url)), '..')
+  const ob14 = fs14.readFileSync(p14.join(root14, 'app/server/onebot-server.js'), 'utf8')
+  ok(/scheduleSentEcho\(action, params, sentKernelId\)/.test(ob14), '发送成功分支调度回读')
+  ok(/post_type: 'message_sent'/.test(ob14), '事件类型为 message_sent')
+  ok(/SENT_ECHO_DELAYS\s*=\s*\[/.test(ob14) && /sentEchoSeen/.test(ob14), '延迟重试 + 去重集合')
+  ok(/messageSentEcho/.test(fs14.readFileSync(p14.join(root14, 'app/server/config.js'), 'utf8')), '配置项 messageSentEcho 默认存在')
+  ok(/messageSentEcho/.test(fs14.readFileSync(p14.join(root14, 'app/server/index.js'), 'utf8')), '配置变更热应用到协议端')
+  /* 行为：历史原始行 → message_sent 形状 */
+  const ev = server._sentEchoForTest({
+    msgId: '700000000000000001', msgSeq: '12', msgRandom: '34', uid: 'u_self', uin: '1000000001',
+    nick: '露娜', card: '', role: '', title: '', time: 1700000000, recallTime: 0,
+    elements: JSON.stringify([{ textElement: { content: '自检回显' } }])
+  }, true, '1000000002', 1000000001)
+  ok(ev && ev.post_type === 'message_sent', 'post_type = message_sent')
+  ok(ev.message_type === 'group' && ev.sub_type === 'normal' && ev.group_id === 1000000002, '群聊字段齐全')
+  ok(ev.user_id === 1000000001 && ev.sender && ev.sender.user_id === 1000000001, 'user_id/sender 指向本号')
+  ok(ev.raw_message === '自检回显' && Array.isArray(ev.message), '正文与段数组可用')
+  ok(typeof ev.message_id === 'number' && ev.message_id > 0, 'message_id 已注册映射', String(ev.message_id))
+  const priv = server._sentEchoForTest({
+    msgId: '700000000000000002', msgSeq: '3', msgRandom: '5', uid: 'u_self', uin: '1000000001',
+    nick: '露娜', card: '', role: '', title: '', time: 1700000001, recallTime: 0,
+    elements: JSON.stringify([{ textElement: { content: '私聊回显' } }])
+  }, false, '1000000003', 1000000001)
+  ok(priv && priv.message_type === 'private' && priv.sub_type === 'friend' && priv.target_id === 1000000003, '私聊带 target_id')
 }
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
