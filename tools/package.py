@@ -16,6 +16,13 @@ import subprocess
 import sys
 import zipfile
 
+# Windows 英文控制台默认 cp1252，打印中文提示会直接抛 UnicodeEncodeError
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # 各平台必须随包分发的编译产物（源码库不入库，但用户不能自己去编译）

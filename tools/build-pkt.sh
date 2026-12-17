@@ -35,6 +35,9 @@ echo "[build] ok: payload/native/frishluna-pkt.node = ${SIZE} B"
 if command -v python >/dev/null 2>&1; then
   python - "$OUT" <<'EOF' || true
 import sys
+for _s in (sys.stdout, sys.stderr):
+    try: _s.reconfigure(encoding='utf-8', errors='replace')
+    except Exception: pass
 try:
     import pefile
 except ImportError:

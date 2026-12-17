@@ -62,10 +62,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ver = '0.17.1'
-          $zip = "zig-x86_64-windows-$ver.zip"
-          Invoke-WebRequest -Uri "https://ziglang.org/download/$ver/$zip" -OutFile $zip
           New-Item -ItemType Directory -Force toolchain | Out-Null
+          $zip = "toolchain/zig-x86_64-windows-$ver.zip"
+          Invoke-WebRequest -Uri "https://ziglang.org/download/$ver/zig-x86_64-windows-$ver.zip" -OutFile $zip
           Expand-Archive -Path $zip -DestinationPath toolchain -Force
+          Remove-Item $zip
           & "toolchain/zig-x86_64-windows-$ver/zig.exe" version
       - name: 编译旁挂载荷 dll
         shell: bash
