@@ -17,6 +17,7 @@
 
 1. **零 npm 运行时依赖**是硬约束。新代码不得引入任何运行时 npm 包；HTTP/WS 这类基础能力沿用现有手写实现。
 2. 改完必须跑：`node tools/selftest.mjs`（离线自测）与 `node tools/protocol-selftest.mjs`，不新增失败项。
+   CI（`.github/workflows/ci.yml`）会在 push / PR 时在 Windows、Linux、macOS 上跑这两套自检，并验证三平台载荷构建与打包。
 3. 改了 payload 侧的文件，注意 `ops.js` / `media.js` 等模块有运行时热加载顺序，遵循仓库内注释里的守卫变量名。
 4. 注释只写技术事实（字段语义、约束、为什么这么做），不写开发叙事、日期流水账、对比其他项目的表述。
 5. 所有用户可见文案用用户视角：说「发出去没、连上没」，不说实现术语。

@@ -1,0 +1,111 @@
+name: ci
+
+# 单测、协议自检与三平台载荷构建。push / PR 都跑，也可手动触发。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: 单测与协议自检 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 载荷与面板单测
+        run: node tools/selftest.mjs
+      - name: 协议自检
+        run: node tools/protocol-selftest.mjs
+
+  payload-linux:
+    name: 载荷构建 (linux-x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 编译 Linux 载荷
+        run: bash payload/native/build_linux.sh
+      - name: 校验产物
+        run: |
+          test -f payload/libfrishluna-payload.so
+          test -f payload/native/frishluna-pkt-linux.node
+          file payload/libfrishluna-payload.so
+          file payload/native/frishluna-pkt-linux.node
+      - name: 载荷 JS 语法检查
+        run: for f in payload/*.js; do node --check "$f"; done
+      - name: 打包验证
+        run: python3 tools/package.py --platform linux-x64 --version 0.0.0-ci --out-dir dist
+
+  payload-windows:
+    name: 载荷构建 (windows-x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 安装 zig 0.17.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '0.17.1'
+          $zip = "zig-x86_64-windows-$ver.zip"
+          Invoke-WebRequest -Uri "https://ziglang.org/download/$ver/$zip" -OutFile $zip
+          New-Item -ItemType Directory -Force toolchain | Out-Null
+          Expand-Archive -Path $zip -DestinationPath toolchain -Force
+          & "toolchain/zig-x86_64-windows-$ver/zig.exe" version
+      - name: 编译旁挂载荷 dll
+        shell: bash
+        run: sh tools/build-payload.sh --no-check
+      - name: DLL 离线自检
+        shell: pwsh
+        run: ./tools/dll-selfcheck.ps1 ./payload/frishluna-payload.dll
+      - name: 编译 SSO hook 模块
+        shell: bash
+        run: |
+          python -m pip install --quiet pefile
+          sh tools/build-pkt.sh
+      - name: 校验产物
+        shell: bash
+        run: |
+          test -f payload/frishluna-payload.dll
+          test -f payload/native/frishluna-pkt.node
+      - name: 载荷 JS 语法检查
+        shell: bash
+        run: for f in payload/*.js; do node --check "$f"; done
+      - name: 打包验证
+        shell: bash
+        run: python tools/package.py --platform windows-x64 --version 0.0.0-ci --out-dir dist
+
+  payload-macos:
+    name: 载荷校验与打包 (macos)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 载荷 JS 语法检查
+        run: for f in payload/*.js; do node --check "$f"; done
+      - name: 注入器与脚本语法检查
+        run: |
+          node --check injector/macos/inject.mjs
+          node --check injector/cdp.mjs
+          bash -n app/start.sh app/stop.sh injector/macos/launch.command
+      - name: 打包验证（macos-arm64 / macos-x64）
+        run: |
+          python3 tools/package.py --platform macos-arm64 --version 0.0.0-ci --out-dir dist
+          python3 tools/package.py --platform macos-x64 --version 0.0.0-ci --out-dir dist

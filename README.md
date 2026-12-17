@@ -207,8 +207,10 @@ curl -s -X POST http://127.0.0.1:5760/get_forward_msg \
 ```
 
 `self_id` 要等本号发过一条消息，才能从消息记录里认出自己；补全前后反向 WS 会重连换请求头，
-面板重启后一般半分钟内恢复。自己发出的消息拿不到回显（QQ 只推它收到的消息），
-所以外部框架不会响应当前账号自己发的内容。
+面板重启后一般半分钟内恢复。QQ 只推它收到的消息，本号自己发的内容由协议端在发送成功后
+延迟回读会话历史，补发一条标准 `message_sent` 事件（`post_type` 为 `message_sent`，
+`message_id` 与发送回执一致，可直接用于撤回/查询）；不需要就在配置里设
+`messageSentEcho: false` 关掉。
 
 ## 安全设计
 
@@ -276,7 +278,7 @@ curl -s -X POST http://127.0.0.1:5760/get_forward_msg \
 - 支持 Windows 与 Linux 的 QQNT 客户端，随客户端版本更新可能失效。
 - Linux 侧目前只验证到「载荷注入 + 通道往返 + 面板联动」，真实 QQ 上的收发消息、媒体上传还没跑过（见 [docs/linux.md](docs/linux.md)）。
 - Linux 没有 `pkt` 原生模块（那是 Windows 版 wrapper.node 的 RVA hook），依赖它的个别动作会自动降级。
-- 自己发的消息没有事件回显，需要靠发送回执或历史消息自取。
+- 自己发的消息不经过 QQ 推送，协议端在发送后延迟回读历史补发 `message_sent`（默认开，`messageSentEcho: false` 可关）；合并转发等没有回执的发送不补发。
 - 合并转发节点内目前支持文字、@、表情；图片等富媒体会以占位文本呈现。
 - 群搜索、成员搜索、商城表情面板尚未打通。
 - 部分只读接口依赖 cookie，长时间运行后可能需要重登刷新。
@@ -312,10 +314,12 @@ app/server/                    Node host：面板服务、鉴权、进程管理�
   marshal.js                   1C 封送层 host 侧驱动
 app/web/                       原生 HTML / CSS / JS 控制台
 payload/                       bridge.js · ops.js · inbound.js · watch.js · longmsg.js · media.js · qzone.js
+payload/payload.c              Windows 旁挂载荷源码（DllMain → napi hook → bridge.js）
+payload/marshal.c              1C 封送层 C 侧（由 payload.c include）
 payload/native/pkt.c           hook 原生模块源码（Windows，send / recv 字节直通）
 payload/native/pkt_linux.c     hook 原生模块源码（Linux，同一职责；dlsym 取 napi，无需 node 头文件）
 injector/                      inject.py · launch.py · 权限探测
-tools/                         构建、自检、离线验收（selftest / protocol-selftest）
+tools/                         构建（build-payload / build-pkt / build_linux）、自检、离线验收（selftest / protocol-selftest）
 docs/EULA.md                   可接受使用条款
 ```
 
