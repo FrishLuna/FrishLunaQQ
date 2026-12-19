@@ -37,6 +37,7 @@
     { group: 'account', name: 'friendList', desc: '好友列表' },
     { group: 'account', name: 'profileSet', desc: '改昵称/签名' },
     { group: 'account', name: 'selfInfo', desc: '登录账号信息' },
+    { group: 'account', name: 'userProfile', desc: 'QQ 资料与等级（OIDB）' },
     { group: 'diag', name: 'services', desc: '服务可用性' }
   ]
 
@@ -1615,6 +1616,70 @@
   var MEMBER_LIST_TTL = 5 * 60 * 1000
   function memberListCache () {
     return (globalThis.__fl_member_list = globalThis.__fl_member_list || {})
+  }
+
+  /* 0xFE1_2 用户资料：任意 QQ（含非好友）可查等级/昵称/性别等
+   * 请求 body: {1:uin, 3:repeated{1:key}}；信封 reserved=1（uin 校验路径）
+   * 回执 field4 -> {1: body}；body: {1:uid, 2:{1:repeated{1:key,2:num}, 2:repeated{1:code,2:bytes}}, 3:uin}
+   * 关键属性: 105 QQ 等级 / 20002 昵称 / 20009 性别 / 20037 年龄 / 102 签名 / 27394 QID / 20026 注册时间 / 20031 生日
+   */
+  var PROFILE_KEYS = [20002, 105, 20009, 20037, 102, 27394, 20031, 20026, 101, 103]
+  var profileBag = function () { return (globalThis.__fl_user_profile = globalThis.__fl_user_profile || {}) }
+  OPS.userProfile = function (a) {
+    var uin = String((a && (a.uin || a.user_id || a.qq)) || '')
+    if (!/^\d{5,12}$/.test(uin)) throw new Error('需要 QQ 号')
+    var bag = profileBag()
+    var hit = bag[uin]
+    if (!(a && a.force) && hit && (Date.now() - (hit.at || 0)) < 5 * 60 * 1000) return JSON.stringify(hit.data)
+    var body = pbUInt(1, Number(uin))
+    for (var i = 0; i < PROFILE_KEYS.length; i++) body = body.concat(pbBytes(3, pbUInt(1, PROFILE_KEYS[i])))
+    return oidbBodyBytes('OidbSvcTrpcTcp.0xFE1_2', 0xFE1, 2, body).then(function (bb) {
+      var outer = pbDec(bb)
+      var inner = pbF(outer, 1)
+      if (!inner) throw new Error('资料回执为空')
+      var d = pbDec(inner)
+      var props = pbF(d, 2) ? pbDec(pbF(d, 2)) : {}
+      var nums = {}
+      var strs = {}
+      var raws = {}
+      var np = props[1] || []
+      for (var j = 0; j < np.length; j++) {
+        var t = pbDec(np[j])
+        nums[Number(pbF(t, 1) || 0)] = Number(pbF(t, 2) || 0)
+      }
+      var bp = props[2] || []
+      for (var k = 0; k < bp.length; k++) {
+        var b = pbDec(bp[k])
+        var code = Number(pbF(b, 1) || 0)
+        var v = pbF(b, 2)
+        if (v) { raws[code] = v; strs[code] = pbTxt(v) }
+      }
+      var sexNum = nums[20009] || 0
+      var sex = sexNum === 1 ? 'male' : (sexNum === 2 ? 'female' : 'unknown')
+      var avatar = ''
+      try {
+        if (raws[101]) {
+          var av = pbDec(raws[101])
+          avatar = pbTxt(pbF(av, 5))
+          if (avatar) avatar += '640'
+        }
+      } catch (e0) {}
+      var data = {
+        uin: Number(pbF(d, 3) || uin),
+        uid: pbTxt(pbF(d, 1)),
+        nickname: strs[20002] || '',
+        remark: strs[103] || '',
+        qid: strs[27394] || '',
+        sign: strs[102] || '',
+        sex: sex,
+        age: nums[20037] || 0,
+        level: nums[105] || 0,
+        regTime: nums[20026] || 0,
+        avatar: avatar
+      }
+      bag[uin] = { at: Date.now(), data: data }
+      return JSON.stringify(data)
+    })
   }
 
   OPS.groupMembersOidb = function (a) {

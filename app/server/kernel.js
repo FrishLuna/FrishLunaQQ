@@ -600,6 +600,8 @@ function translate (action, params) {
     /* QQ 号 → 内核 uid：requestInfoByAccount，点赞等必须真 uid 的功能兜底用 */
     case 'find_uid':
       return { name: 'findUid', args: { uin: String(p.uin ?? p.user_id ?? p.uid ?? '') } }
+    case 'userProfile':
+      return { name: 'userProfile', args: { uin: String(p.uin ?? p.user_id ?? p.qq ?? ''), force: boolOf(p.force) } }
     /* 最近消息（群/好友）：getLatestDbMsgs 真历史通道。getMsgsIncludeSelf 也能用
        （peer, 起始msgId|'0', count, includeSelf），参数传错只会拿到空结果 */
     case 'get_group_msg_history':

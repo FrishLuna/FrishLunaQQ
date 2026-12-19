@@ -1485,6 +1485,20 @@ async function handleActionInner (action, params, echo) {
     }
     const hit = all.find((x) => (qq && x.user_id === qq) || (uidHint && x.uid === uidHint) || (uidMapped && x.uid === uidMapped))
     if (!hit) return base('failed', 1404, null, `群 ${gid} 里找不到成员 ${params.user_id ?? ''}`)
+    if (qq) {
+      try {
+        const pr = await kernel.call('userProfile', { uin: qq }, 15000)
+        if (pr.ok) {
+          const pd = typeof pr.ret === 'string' ? JSON.parse(pr.ret) : pr.ret
+          if (pd) {
+            hit.qq_level = Number(pd.level || 0)
+            if (pd.sex) hit.sex = pd.sex
+            if (pd.age) hit.age = pd.age
+            if (!hit.nickname && pd.nickname) hit.nickname = pd.nickname
+          }
+        }
+      } catch { /* 资料查询失败不影响成员信息 */ }
+    }
     return base('ok', 0, hit, '')
   }
 
@@ -1502,16 +1516,54 @@ async function handleActionInner (action, params, echo) {
           }
         } catch { /* 取不到昵称就留空 */ }
       }
-      const nick = selfNick || ''
-      return base('ok', 0, { user_id: qq, nickname: nick, user_name: nick, remark: '', user_remark: '', sex: 'unknown', age: 0 }, '')
+      let sp = null
+      try {
+        const pr = await kernel.call('userProfile', { uin: qq }, 8000)
+        if (pr.ok) sp = typeof pr.ret === 'string' ? JSON.parse(pr.ret) : pr.ret
+      } catch { /* 取不到资料时保留基础字段 */ }
+      const nick = (sp && sp.nickname) || selfNick || ''
+      const slv = sp ? Number(sp.level || 0) : 0
+      return base('ok', 0, {
+        user_id: qq, uid: (sp && sp.uid) || '', qid: (sp && sp.qid) || '',
+        nickname: nick, user_name: nick, remark: '', user_remark: '',
+        sex: (sp && sp.sex) || 'unknown', age: (sp && sp.age) || 0,
+        long_nick: (sp && sp.sign) || '', qq_level: slv, qqLevel: slv, level: slv
+      }, '')
     }
-    const r = await kernel.call('get_friend_list', {}, 15000)
-    if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
-    let d = null
-    try { d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { d = null }
-    const hit = shapeRead('get_friend_list', d).find((f) => f.user_id === qq)
-    if (!hit) return base('failed', 1404, null, `查不到 ${qq} 的资料：对方不是好友且暂无本地缓存`)
-    return base('ok', 0, { user_id: qq, nickname: hit.nickname, user_name: hit.nickname, remark: hit.remark, user_remark: hit.remark, sex: 'unknown', age: 0 }, '')
+    /* 资料走 OIDB 0xFE1_2，非好友也能查等级；好友列表只用来补备注 */
+    let prof = null
+    try {
+      const pr = await kernel.call('userProfile', { uin: qq }, 15000)
+      if (pr.ok) prof = typeof pr.ret === 'string' ? JSON.parse(pr.ret) : pr.ret
+    } catch { /* 资料查询失败再走好友兜底 */ }
+    let hit = null
+    try {
+      const r = await kernel.call('get_friend_list', {}, 8000)
+      if (r.ok) {
+        let d = null
+        try { d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret } catch { d = null }
+        hit = shapeRead('get_friend_list', d).find((f) => f.user_id === qq) || null
+      }
+    } catch { /* 好友列表失败不影响陌生人资料 */ }
+    if (!prof && !hit) return base('failed', 1404, null, `查不到 ${qq} 的资料：对方不是好友且暂无本地缓存`)
+    const nick = (prof && prof.nickname) || (hit && hit.nickname) || ''
+    const remark = (hit && hit.remark) || (prof && prof.remark) || ''
+    const lv = prof ? Number(prof.level || 0) : 0
+    return base('ok', 0, {
+      user_id: qq,
+      uid: (prof && prof.uid) || '',
+      qid: (prof && prof.qid) || '',
+      nickname: nick,
+      user_name: nick,
+      remark,
+      user_remark: remark,
+      sex: (prof && prof.sex) || 'unknown',
+      age: (prof && prof.age) || 0,
+      long_nick: (prof && prof.sign) || '',
+      qq_level: lv,
+      qqLevel: lv,
+      level: lv
+    }, '')
   }
 
   /* 媒体下载闭环（get_image/get_record/get_file/download_file） */
