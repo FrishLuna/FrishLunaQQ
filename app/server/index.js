@@ -22,6 +22,7 @@ import { toWatchNotice } from './protocol/onebot11.js'
 import * as msgid from './msgid.js'
 import { isDuplicate } from './dedupe.js'
 import * as pushHook from './push-webhook.js'
+import * as plugins from './plugins.js'
 
 const STARTED_AT = Date.now()
 const runtime = {
@@ -707,7 +708,8 @@ function publicConfig (cfg) {
     obServerReverse: cfg.obServerReverse,
     obServerPost: cfg.obServerPost,
     obBindHost: cfg.obBindHost || '127.0.0.1',
-    obNetwork: cfg.obNetwork
+    obNetwork: cfg.obNetwork,
+    pluginsMarketUrl: cfg.pluginsMarketUrl || ''
   }
 }
 
@@ -1225,7 +1227,7 @@ function createServer () {
         if (!body) return json(res, 400, { ok: false })
         const patch = {}
         for (const k of ['port', 'qqExe', 'autoStartQQ', 'autoInject', 'cmdPrefix', 'blockedGroups', 'theme', 'host',
-          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork', 'obEventFormat', 'messageSentEcho']) {
+          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork', 'obEventFormat', 'messageSentEcho', 'pluginsMarketUrl']) {
           if (k in body) patch[k] = body[k]
         }
         if ('obBindHost' in patch) {
@@ -1288,6 +1290,61 @@ function createServer () {
       }
     }
 
+
+    // ---------- 插件 ----------
+    if (p === '/api/plugins' && method === 'GET') {
+      return json(res, 200, { ok: true, plugins: plugins.list() })
+    }
+    if (p === '/api/plugins/rescan' && method === 'POST') {
+      await readBody(req)
+      return json(res, 200, { ok: true, plugins: await plugins.rescan() })
+    }
+    if (p === '/api/plugins/store/index' && method === 'GET') {
+      const force = new URL(url, 'http://x').searchParams.get('force') === '1'
+      const r = await plugins.fetchIndex(force)
+      if (!r.ok) return json(res, 502, r)
+      return json(res, 200, { ok: true, source: r.source, plugins: r.data.plugins, updated: r.data.updated || '' })
+    }
+    if (p === '/api/plugins/store/install' && method === 'POST') {
+      const body = await readBody(req)
+      const r = await plugins.installFromMarket(body && body.id)
+      return json(res, r.ok ? 200 : 400, r)
+    }
+    if (p.startsWith('/api/plugins/ext/')) {
+      const body = method === 'POST' || method === 'PUT' ? await readBody(req) : {}
+      const r = await plugins.handleExt(req, res, p, body)
+      return json(res, r.code || 200, r.body)
+    }
+    if (p.startsWith('/api/plugins/')) {
+      const m = /^\/api\/plugins\/([^/]+)(?:\/(enable|disable|reload|uninstall|config))?$/.exec(p)
+      if (m) {
+        const id = decodeURIComponent(m[1])
+        const act = m[2] || ''
+        if (act === 'config' && method === 'GET') {
+          const item = plugins.list().find((x) => x.id === id)
+          if (!item) return json(res, 404, { ok: false, error: '插件不存在' })
+          return json(res, 200, { ok: true, schema: item.schema, config: item.config })
+        }
+        if (act === 'config' && method === 'POST') {
+          const body = await readBody(req)
+          try {
+            const cfgNow = await plugins.savePluginConfig(id, body || {})
+            bus.ok('plugin', `已保存插件 ${id} 的配置`)
+            return json(res, 200, { ok: true, config: cfgNow })
+          } catch (e) { return json(res, 400, { ok: false, error: e.message }) }
+        }
+        if (method === 'POST' && ['enable', 'disable', 'reload', 'uninstall'].includes(act)) {
+          await readBody(req)
+          try {
+            const fn = { enable: plugins.enable, disable: plugins.disable, reload: plugins.reload, uninstall: plugins.uninstall }[act]
+            const list = await fn(id)
+            return json(res, 200, { ok: true, plugins: list })
+          } catch (e) { return json(res, 400, { ok: false, error: e.message }) }
+        }
+      }
+    }
+
+    if (plugins.serveAsset(res, p)) return
     serveStatic(req, res, p)
   })
 }
@@ -1482,6 +1539,8 @@ async function main () {
      onInbound，这里只负责把同一批事件推给前端，绝不重复执行命令。 */
   kernel.events.on('message', (row) => bus.broadcast('qqmsg', row))
   kernel.events.on('notice', (ev) => bus.broadcast('qqnotice', ev))
+
+  try { await plugins.init() } catch (e) { bus.warn('plugin', '插件系统初始化失败: ' + ((e && e.message) || e)) }
 
   if (cfg.autoStartQQ) {
     const pid = await qq.mainPid()

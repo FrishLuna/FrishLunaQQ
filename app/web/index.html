@@ -38,6 +38,10 @@
         <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></svg>
         <span>消息</span>
       </button>
+      <button class="nav-btn" data-page="plugins" title="插件">
+        <svg viewBox="0 0 24 24"><path d="M10 4a2 2 0 1 1 4 0v1h3a1 1 0 0 1 1 1v3h1a2 2 0 1 1 0 4h-1v3a1 1 0 0 1-1 1h-3v1a2 2 0 1 1-4 0v-1H7a1 1 0 0 1-1-1v-3H5a2 2 0 1 1 0-4h1V6a1 1 0 0 1 1-1h3z"/></svg>
+        <span>插件</span>
+      </button>
       <button class="nav-btn" data-page="console" title="控制台">
         <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>
         <span>控制台</span>
@@ -304,6 +308,32 @@
         </div>
       </section>
 
+      <!-- ==================== 插件 ==================== -->
+      <section class="page" data-page="plugins">
+        <div class="tabs-bar">
+          <div class="tabs" id="plugin-tabs">
+            <button data-tab="installed" class="active">已安装</button>
+            <button data-tab="market">插件市场</button>
+          </div>
+          <div class="row-actions">
+            <button class="btn small" id="plugin-rescan" type="button">重新扫描</button>
+            <button class="btn small" id="plugin-market-refresh" type="button" hidden>刷新索引</button>
+          </div>
+        </div>
+
+        <div class="plugin-pane active" data-pane="installed">
+          <div class="plugin-grid" id="plugin-list"><div class="plugin-empty">加载中…</div></div>
+        </div>
+
+        <div class="plugin-pane" data-pane="market">
+          <div class="market-bar">
+            <div class="tabs" id="market-cats"></div>
+            <input id="market-search" class="lab-id" placeholder="搜索插件…" spellcheck="false" autocomplete="off">
+          </div>
+          <div class="plugin-grid" id="market-list"><div class="plugin-empty">加载中…</div></div>
+        </div>
+      </section>
+
       <section class="page" data-page="console">
         <div class="console-wrap">
           <div class="console-bar">
@@ -481,6 +511,17 @@
 
     </div>
   </main>
+</div>
+
+<div class="modal-mask" id="plugin-modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="plugin-modal-title">插件</h3>
+      <button class="modal-close" id="plugin-modal-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body" id="plugin-modal-body"></div>
+    <div class="modal-foot" id="plugin-modal-foot"></div>
+  </div>
 </div>
 
 <div class="toast-wrap" id="toasts"></div>

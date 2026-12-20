@@ -153,6 +153,7 @@
     overview: ['概览', 'FrishLuna 本地控制面板'],
     lab: ['实验台', '只读查询 · 操作执行'],
     messages: ['消息', '历史消息与最近会话'],
+    plugins: ['插件', '已安装插件与插件市场'],
     console: ['控制台', '实时运行日志'],
     debug: ['诊断', '运行状态与故障信息'],
     settings: ['运行设置', '进程、启动与命令权限'],
@@ -170,6 +171,7 @@
     if (page === 'debug') refreshDebug()
     if (page === 'messages') { loadMsgPeers(); loadMessages(false) }
     if (page === 'prefs') syncPrefsUI()
+    if (page === 'plugins') loadPlugins()
   }
 
   function initNav () {
@@ -2107,6 +2109,9 @@
     es.addEventListener('state', (e) => {
       try { renderState(JSON.parse(e.data)) } catch {}
     })
+    es.addEventListener('plugin-install', (e) => {
+      try { onPluginInstallProgress(JSON.parse(e.data)) } catch {}
+    })
     es.addEventListener('clear', () => {
       store.logs = []
       $('#term-body').innerHTML = ''
@@ -2148,6 +2153,305 @@
     }
   }
 
+  /* ---------------- 插件 ---------------- */
+  const pluginState = { list: [], market: [], source: '', tab: 'installed', cat: '全部', q: '', installing: {}, loadedMarket: false }
+
+  function initPlugins () {
+    const tabs = $('#plugin-tabs')
+    if (tabs) {
+      $$('button', tabs).forEach((b) => b.addEventListener('click', () => {
+        pluginState.tab = b.dataset.tab
+        $$('button', tabs).forEach((x) => x.classList.toggle('active', x === b))
+        $$('.plugin-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === pluginState.tab))
+        $('#plugin-market-refresh').hidden = pluginState.tab !== 'market'
+        if (pluginState.tab === 'market' && !pluginState.loadedMarket) loadMarket(false)
+      }))
+    }
+    const rescan = $('#plugin-rescan')
+    if (rescan) rescan.addEventListener('click', async () => {
+      const r = await post('/api/plugins/rescan', {})
+      if (r && r.ok) { pluginState.list = r.plugins || []; renderPluginList(); toast('已重新扫描插件目录', 'ok') } else toast('扫描失败', 'error')
+    })
+    const refresh = $('#plugin-market-refresh')
+    if (refresh) refresh.addEventListener('click', () => loadMarket(true))
+    const search = $('#market-search')
+    if (search) search.addEventListener('input', () => { pluginState.q = search.value.trim().toLowerCase(); renderMarket() })
+    const closeBtn = $('#plugin-modal-close')
+    if (closeBtn) closeBtn.addEventListener('click', closePluginModal)
+    const mask = $('#plugin-modal')
+    if (mask) mask.addEventListener('click', (e) => { if (e.target === mask) closePluginModal() })
+    const list = $('#plugin-list')
+    if (list) list.addEventListener('click', onPluginAction)
+    const market = $('#market-list')
+    if (market) market.addEventListener('click', onMarketAction)
+  }
+
+  function closePluginModal () {
+    const m = $('#plugin-modal')
+    if (m) m.hidden = true
+  }
+
+  function openPluginModal (title, bodyHtml, footHtml) {
+    $('#plugin-modal-title').textContent = title
+    $('#plugin-modal-body').innerHTML = bodyHtml || ''
+    $('#plugin-modal-foot').innerHTML = footHtml || ''
+    $('#plugin-modal').hidden = false
+  }
+
+  async function loadPlugins () {
+    const r = await getJSON('/api/plugins')
+    if (r && r.ok) {
+      pluginState.list = r.plugins || []
+      renderPluginList()
+    }
+  }
+
+  function pluginIconHtml (p) {
+    if (p.icon && /^(https?:|\/|data:)/.test(p.icon)) {
+      return `<div class="plugin-ico"><img src="${esc(p.icon)}" alt=""></div>`
+    }
+    const ch = (p.name || p.id || '?').slice(0, 1).toUpperCase()
+    return `<div class="plugin-ico">${esc(ch)}</div>`
+  }
+
+  function renderPluginList () {
+    const box = $('#plugin-list')
+    if (!box) return
+    const list = pluginState.list || []
+    if (!list.length) {
+      box.innerHTML = '<div class="plugin-empty">还没有安装插件。去「插件市场」挑一个，或把插件目录放进 plugins/ 后点「重新扫描」。</div>'
+      return
+    }
+    box.innerHTML = list.map((p) => {
+      const statusBadge = !p.enabled ? '<span class="badge">已停用</span>'
+        : p.loaded ? '<span class="badge ok">运行中</span>'
+          : '<span class="badge bad">加载失败</span>'
+      const err = p.error ? `<p class="plugin-err">${esc(p.error)}</p>` : ''
+      const pages = (p.pages || []).map((pg) => `<button class="btn small" data-act="page" data-pid="${esc(p.id)}" data-page-path="${esc(pg.path)}">${esc(pg.icon || '')} ${esc(pg.title)}</button>`).join('')
+      return `<div class="plugin-card" data-pid="${esc(p.id)}">
+        <div class="plugin-card-top">
+          ${pluginIconHtml(p)}
+          <div class="plugin-meta">
+            <div class="plugin-name">${esc(p.name)} <span class="plugin-ver">v${esc(p.version)}</span></div>
+            <div class="plugin-id">${esc(p.id)}${p.author ? ' · ' + esc(p.author) : ''}</div>
+          </div>
+          ${statusBadge}
+        </div>
+        <p class="plugin-desc">${esc(p.description || '暂无描述')}</p>
+        ${err}
+        <div class="plugin-actions">
+          <label class="switch"><input type="checkbox" data-act="toggle" data-pid="${esc(p.id)}" ${p.enabled ? 'checked' : ''}><span></span></label>
+          ${p.hasConfig ? `<button class="btn small" data-act="config" data-pid="${esc(p.id)}">配置</button>` : ''}
+          <button class="btn small" data-act="reload" data-pid="${esc(p.id)}">重载</button>
+          ${pages}
+          <button class="btn small danger" data-act="uninstall" data-pid="${esc(p.id)}">卸载</button>
+        </div>
+      </div>`
+    }).join('')
+  }
+
+  async function onPluginAction (e) {
+    const el = e.target.closest('[data-act]')
+    if (!el) return
+    const pid = el.dataset.pid
+    const act = el.dataset.act
+    if (act === 'toggle') {
+      el.disabled = true
+      const r = await post(`/api/plugins/${encodeURIComponent(pid)}/${el.checked ? 'enable' : 'disable'}`, {})
+      if (r && r.ok) { pluginState.list = r.plugins || []; renderPluginList(); toast(el.checked ? '插件已启用' : '插件已停用', 'ok') }
+      else { toast((r && (r.error || r.text)) || '操作失败', 'error'); loadPlugins() }
+      return
+    }
+    if (act === 'reload') {
+      const r = await post(`/api/plugins/${encodeURIComponent(pid)}/reload`, {})
+      if (r && r.ok) { pluginState.list = r.plugins || []; renderPluginList(); toast('插件已重载', 'ok') } else toast((r && (r.error || r.text)) || '重载失败', 'error')
+      return
+    }
+    if (act === 'uninstall') {
+      if (!confirm(`确定卸载插件 ${pid}？插件目录和配置会一起删除。`)) return
+      const r = await post(`/api/plugins/${encodeURIComponent(pid)}/uninstall`, {})
+      if (r && r.ok) { pluginState.list = r.plugins || []; renderPluginList(); toast('插件已卸载', 'ok') } else toast((r && (r.error || r.text)) || '卸载失败', 'error')
+      return
+    }
+    if (act === 'config') {
+      const p = (pluginState.list || []).find((x) => x.id === pid)
+      if (!p) return
+      openPluginConfigModal(p)
+      return
+    }
+    if (act === 'page') {
+      const p = (pluginState.list || []).find((x) => x.id === pid)
+      const pg = p && (p.pages || []).find((x) => x.path === el.dataset.pagePath)
+      if (!p || !pg) return
+      openPluginModal(pg.title, `<iframe class="plugin-frame" src="/plugin/${encodeURIComponent(pid)}/page/${encodeURIComponent(pg.path)}"></iframe>`, '')
+      return
+    }
+  }
+
+  function openPluginConfigModal (p) {
+    const schema = p.schema || []
+    const cfg = p.config || {}
+    const fields = schema.map((it) => {
+      if (it.type === 'note') return `<p class="muted small">${esc(it.content || '')}</p>`
+      const val = it.key in cfg ? cfg[it.key] : it.default
+      const desc = it.description ? `<span class="field-desc">${esc(it.description)}</span>` : ''
+      let input
+      if (it.type === 'boolean') {
+        input = `<label class="checkline"><input type="checkbox" data-cfg-key="${esc(it.key)}" ${val ? 'checked' : ''}><span>启用</span></label>`
+      } else if (it.type === 'number') {
+        input = `<input type="number" data-cfg-key="${esc(it.key)}" value="${esc(val == null ? '' : val)}">`
+      } else if (it.type === 'select') {
+        const opts = (it.options || []).map((o) => {
+          const v = typeof o === 'object' ? o.value : o
+          const l = typeof o === 'object' ? (o.label || o.value) : o
+          return `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`
+        }).join('')
+        input = `<select data-cfg-key="${esc(it.key)}">${opts}</select>`
+      } else if (it.type === 'textarea') {
+        input = `<textarea rows="3" data-cfg-key="${esc(it.key)}">${esc(val == null ? '' : val)}</textarea>`
+      } else {
+        input = `<input type="text" data-cfg-key="${esc(it.key)}" value="${esc(val == null ? '' : val)}" spellcheck="false">`
+      }
+      return `<label class="cfg-field"><span>${esc(it.label || it.key)}</span>${input}${desc}</label>`
+    }).join('')
+    openPluginModal(`配置 · ${p.name}`, `<div class="plugin-config-form">${fields || '<p class="muted">该插件没有可配置项。</p>'}</div>`,
+      `<button class="btn" type="button" id="plugin-cfg-cancel">取消</button><button class="btn primary" type="button" id="plugin-cfg-save" data-pid="${esc(p.id)}">保存</button>`)
+    const cancel = $('#plugin-cfg-cancel')
+    if (cancel) cancel.addEventListener('click', closePluginModal)
+    const save = $('#plugin-cfg-save')
+    if (save) save.addEventListener('click', async () => {
+      const patch = {}
+      $$('[data-cfg-key]', $('#plugin-modal-body')).forEach((el) => {
+        const key = el.dataset.cfgKey
+        if (el.type === 'checkbox') patch[key] = el.checked
+        else if (el.type === 'number') patch[key] = el.value === '' ? 0 : Number(el.value)
+        else patch[key] = el.value
+      })
+      const r = await post(`/api/plugins/${encodeURIComponent(p.id)}/config`, patch)
+      if (r && r.ok) { toast('配置已保存', 'ok'); closePluginModal(); loadPlugins() } else toast((r && (r.error || r.text)) || '保存失败', 'error')
+    })
+  }
+
+  async function loadMarket (force) {
+    const box = $('#market-list')
+    if (box) box.innerHTML = '<div class="plugin-empty">正在获取插件索引…</div>'
+    const r = await getJSON('/api/plugins/store/index' + (force ? '?force=1' : ''))
+    if (!r || !r.ok) {
+      if (box) box.innerHTML = `<div class="plugin-empty">获取插件索引失败：${esc((r && (r.error || r.detail)) || '网络不可用')}</div>`
+      return
+    }
+    pluginState.market = r.plugins || []
+    pluginState.source = r.source || ''
+    pluginState.loadedMarket = true
+    renderMarket()
+  }
+
+  function marketCats () {
+    const set = new Set(['全部'])
+    for (const p of pluginState.market) {
+      const c = p.category || (Array.isArray(p.tags) && p.tags[0]) || '其他'
+      set.add(String(c))
+    }
+    return Array.from(set)
+  }
+
+  function renderMarket () {
+    const catsBox = $('#market-cats')
+    if (catsBox) {
+      catsBox.innerHTML = marketCats().map((c) => `<button data-cat="${esc(c)}" class="${c === pluginState.cat ? 'active' : ''}">${esc(c)}</button>`).join('')
+      $$('button', catsBox).forEach((b) => b.addEventListener('click', () => { pluginState.cat = b.dataset.cat; renderMarket() }))
+    }
+    const box = $('#market-list')
+    if (!box) return
+    const installed = new Set((pluginState.list || []).map((p) => p.id))
+    const kw = pluginState.q
+    const rows = (pluginState.market || []).filter((p) => {
+      const c = p.category || (Array.isArray(p.tags) && p.tags[0]) || '其他'
+      if (pluginState.cat !== '全部' && String(c) !== pluginState.cat) return false
+      if (!kw) return true
+      return [p.id, p.name, p.description, (p.tags || []).join(' ')].join(' ').toLowerCase().includes(kw)
+    })
+    if (!rows.length) { box.innerHTML = '<div class="plugin-empty">没有匹配的插件</div>'; return }
+    box.innerHTML = rows.map((p) => {
+      const ing = pluginState.installing[p.id]
+      const isInstalled = installed.has(p.id)
+      let actionHtml
+      if (ing) {
+        actionHtml = `<div class="plugin-progress"><div class="plugin-progress-bar" style="width:${Math.max(2, ing.percent || 0)}%"></div></div><span class="hint">${esc(ing.message || '安装中')} ${ing.percent || 0}%</span>`
+      } else if (isInstalled) {
+        actionHtml = '<span class="badge ok">已安装</span>'
+      } else {
+        actionHtml = `<button class="btn small primary" data-act="install" data-pid="${esc(p.id)}">安装</button>`
+      }
+      const tags = (p.tags || []).map((t) => `<span class="badge">${esc(t)}</span>`).join('')
+      return `<div class="plugin-card" data-pid="${esc(p.id)}">
+        <div class="plugin-card-top">
+          ${pluginIconHtml(p)}
+          <div class="plugin-meta">
+            <div class="plugin-name">${esc(p.name || p.id)} <span class="plugin-ver">v${esc(p.version || '')}</span></div>
+            <div class="plugin-id">${esc(p.id)}${p.author ? ' · ' + esc(p.author) : ''}</div>
+          </div>
+        </div>
+        <p class="plugin-desc">${esc(p.description || '')}</p>
+        <div class="plugin-tags">${tags}</div>
+        <div class="plugin-actions">
+          <button class="btn small" data-act="detail" data-pid="${esc(p.id)}">详情</button>
+          ${actionHtml}
+        </div>
+      </div>`
+    }).join('')
+  }
+
+  function renderMd (text) {
+    const raw = esc(String(text || ''))
+    return raw
+      .replace(/^### (.+)$/gm, '<h4>$1</h4>')
+      .replace(/^## (.+)$/gm, '<h3>$1</h3>')
+      .replace(/^# (.+)$/gm, '<h2>$1</h2>')
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/^- (.+)$/gm, '• $1')
+      .replace(/\n/g, '<br>')
+  }
+
+  async function onMarketAction (e) {
+    const el = e.target.closest('[data-act]')
+    if (!el) return
+    const pid = el.dataset.pid
+    const act = el.dataset.act
+    const meta = (pluginState.market || []).find((p) => p.id === pid)
+    if (act === 'detail' && meta) {
+      openPluginModal(meta.name || pid,
+        `<div class="plugin-detail-meta">${esc(pid)} · v${esc(meta.version || '')}${meta.author ? ' · ' + esc(meta.author) : ''}${meta.homepage ? ' · <a href="' + esc(meta.homepage) + '" target="_blank" rel="noopener">主页</a>' : ''}</div><div class="plugin-readme">${renderMd(meta.readme || meta.description || '暂无说明')}</div>`,
+        `<button class="btn" type="button" onclick="document.getElementById('plugin-modal').hidden=true">关闭</button>`)
+      return
+    }
+    if (act === 'install' && meta) {
+      pluginState.installing[pid] = { percent: 0, message: '准备中' }
+      renderMarket()
+      const r = await post('/api/plugins/store/install', { id: pid })
+      delete pluginState.installing[pid]
+      if (r && r.ok) {
+        toast(`插件 ${meta.name || pid} 安装完成`, 'ok')
+        await loadPlugins()
+        renderMarket()
+      } else {
+        toast('安装失败：' + ((r && (r.error || r.text)) || '未知错误'), 'error')
+        renderMarket()
+      }
+    }
+  }
+
+  function onPluginInstallProgress (p) {
+    if (!p || !p.id) return
+    if (p.stage === 'done' || p.stage === 'error') {
+      pluginState.installing[p.id] = { percent: p.stage === 'done' ? 100 : 0, message: p.message || '' }
+    } else {
+      pluginState.installing[p.id] = { percent: p.percent || 0, message: p.message || '' }
+    }
+    if (pluginState.tab === 'market') renderMarket()
+  }
+
   async function boot () {
     let auth = null
     try {
@@ -2174,6 +2478,7 @@
     initEvents()
     initDebug()
     initPrefs()
+    initPlugins()
     syncPrefsUI()
 
     pushSys('FrishLuna 控制台已就绪')
