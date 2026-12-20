@@ -568,6 +568,16 @@ function unzip (buf, destDir) {
   }
 }
 
+function copyDir (src, dst) {
+  fs.mkdirSync(dst, { recursive: true })
+  for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, ent.name)
+    const d = path.join(dst, ent.name)
+    if (ent.isDirectory()) copyDir(s, d)
+    else if (ent.isFile()) fs.copyFileSync(s, d)
+  }
+}
+
 function findPkgRoot (dir) {
   if (fs.existsSync(path.join(dir, 'package.json'))) return dir
   const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory())
@@ -624,7 +634,7 @@ export async function installFromMarket (id) {
     if (existing) await unloadEntry(existing)
     const targetDir = path.join(PLUGINS_DIR, finalId)
     try { fs.rmSync(targetDir, { recursive: true, force: true }) } catch {}
-    fs.cpSync(root, targetDir, { recursive: true })
+    copyDir(root, targetDir)
     state[finalId] = { enabled: true }
     saveState()
     discover()
