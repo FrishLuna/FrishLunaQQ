@@ -1,6 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import * as kernel from './kernel.js'
 import * as bus from './bus.js'
@@ -13,6 +14,7 @@ import * as approval from './request-approval.js'
 import * as store from './store.js'
 import * as extended from './extended.js'
 import * as collection from './collection.js'
+import * as voice from './voice.js'
 import * as pushHook from './push-webhook.js'
 import * as groupNotice from './group-notice.js'
 import { normalizeRole, replyPreviewText } from './protocol/onebot11.js'
@@ -1581,6 +1583,27 @@ async function handleActionInner (action, params, echo) {
         isGroup: params.group_id != null || (params.user_id == null && params.is_group !== false),
         no_local: !!params.no_local
       })
+      /* 语音转通用格式：format=wav|mp3（silk → wav → mp3） */
+      if (action === 'get_record' && params.format && r && r.file) {
+        const fmt = String(params.format).toLowerCase()
+        if (fmt === 'wav' || fmt === 'mp3') {
+          try {
+            if (voice.isSilkBuf(fs.readFileSync(r.file))) {
+              const wavPath = await voice.silkFileToWav(r.file)
+              if (fmt === 'wav') { r.file = wavPath; r.format = 'wav'; r.file_size = fs.statSync(wavPath).size }
+              else {
+                const mp3Path = await voice.wavToMp3(wavPath)
+                try { fs.unlinkSync(wavPath) } catch {}
+                r.file = mp3Path; r.format = 'mp3'; r.file_size = fs.statSync(mp3Path).size
+              }
+            }
+          } catch (e) { throw new Error('语音格式转换失败：' + (e && e.message ? e.message : e)) }
+        }
+      }
+      if (params.base64 === true || String(params.base64) === 'true' || String(params.base64) === '1') {
+        if (!r || !r.file) throw new Error('下载结果没有本地文件，无法返回 base64')
+        r.base64 = fs.readFileSync(r.file).toString('base64')
+      }
       return base('ok', 0, r, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
@@ -1594,7 +1617,7 @@ async function handleActionInner (action, params, echo) {
         group_id: params.group_id,
         user_id: params.user_id,
         file,
-        duration: Number(params.duration || 1),
+        duration: params.duration ? Number(params.duration) : undefined,
         peer_uid: params.peer_uid,
         voice_format: Number(params.voice_format || 1),
         dry_run: !!params.dry_run

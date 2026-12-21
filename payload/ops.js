@@ -14,6 +14,7 @@
     { group: 'msg', name: 'msgHistory', desc: '历史消息' },
     { group: 'account', name: 'onlineDevices', desc: '在线设备' },
     { group: 'group', name: 'switchAnonymousChat', desc: '匿名聊天开关' },
+    { group: 'msg', name: 'sendRecord', desc: '发语音' },
     { group: 'msg', name: 'pttTrans', desc: '语音转文字' },
     { group: 'msg', name: 'recentList', desc: '最近会话' },
     { group: 'group', name: 'essenceList', desc: '精华列表' },
@@ -474,6 +475,13 @@
     var m = globalThis.__fl_media
     if (!m || typeof m.sendVideo !== 'function') throw new Error('视频发送组件未就绪，请重新连接 QQ 后重试')
     return m.sendVideo(a || {})
+  }
+
+  /* 发语音：本地 silk 文件走 NTV2 0x126E/0x126D + Highway 1008/1007 */
+  OPS.sendRecord = function (a) {
+    var m = globalThis.__fl_media
+    if (!m || typeof m.sendRecord !== 'function') throw new Error('语音发送组件未就绪，请重新连接 QQ 后重试')
+    return m.sendRecord(a || {})
   }
 
   /* 换个人头像：上传在 media.js（Highway cmdId 90，extend 空），这里只做转发 */

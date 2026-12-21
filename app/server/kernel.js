@@ -6,6 +6,7 @@ import * as msgid from './msgid.js'
 import * as uidmap from './uidmap.js'
 import * as store from './store.js'
 import { toMessageEvent, toRecallEvent } from './protocol/onebot11.js'
+import * as voice from './voice.js'
 
 export const events = new EventEmitter()
 
@@ -907,9 +908,39 @@ export function withAccount (key, fn) {
  * @param {object} params
  * @param {number} [timeoutMs=15000]
  */
+/* 语音转码：record 段 / send_record 先转 SILK 再翻译（与私有树 voice.js 同口径） */
+async function prepareVoice (action, params) {
+  const p = (params && typeof params === 'object') ? params : {}
+  const out = Object.assign({}, p)
+  const conv = async (fp) => voice.transcodeToSilk(String(fp))
+  if (['send_msg', 'send_private_msg', 'send_group_msg', 'send_message'].includes(action) && Array.isArray(p.message)) {
+    const segs = []
+    for (const s of p.message) {
+      if (s && typeof s === 'object' && (s.type === 'record' || s.type === 'voice')) {
+        const d = (s.data && typeof s.data === 'object') ? s.data : s
+        const fp = d.path ?? d.file ?? ''
+        if (fp) {
+          const tr = await conv(fp)
+          const patch = { path: tr.path, file: tr.path }
+          if (!d.duration) patch.duration = tr.duration
+          segs.push(s.data && typeof s.data === 'object' ? Object.assign({}, s, { data: Object.assign({}, s.data, patch) }) : Object.assign({}, s, patch))
+          continue
+        }
+      }
+      segs.push(s)
+    }
+    out.message = segs
+  } else if (action === 'send_record' || action === 'sendRecord') {
+    const fp = p.file ?? p.path ?? ''
+    if (fp) { out.file = (await conv(fp)).path; out.path = out.file }
+  }
+  return out
+}
+
 export async function callOn (key, action, params = {}, timeoutMs = 15000) {
   start()
   if (needsPeerUid(action, params)) await seedFriendUidTable(timeoutMs)
+  try { params = await prepareVoice(action, params) } catch (e) { return { ok: false, err: e.message, retcode: 1400 } }
   let t
   try {
     t = translate(action, params)
