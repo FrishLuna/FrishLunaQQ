@@ -23,6 +23,7 @@ import * as msgid from './msgid.js'
 import { isDuplicate } from './dedupe.js'
 import * as pushHook from './push-webhook.js'
 import * as plugins from './plugins.js'
+import * as net from './net.js'
 
 const STARTED_AT = Date.now()
 const runtime = {
@@ -396,6 +397,12 @@ function inboundElements (ev, text) {
       case 'file':
         out.push({ elementType: 3, fileElement: { fileId: String(d.file_id || ''), fileName: String(d.name || '') } })
         break
+      case 'mface':
+        out.push({ elementType: 6, marketFaceElement: { faceName: String(d.summary || '[表情]'), url: String(d.url || '') } })
+        break
+      case 'forward':
+        out.push({ elementType: 11, multiForwardMsgElement: { resId: String(d.id || ''), msgId: String(d.id || '') } })
+        break
       case 'reply':
         /* [QUOTE-SEQ-1212] 只还原 id 会把 payload 上报的 seq / 预览 / 被引用者全丢掉，
            下游 elementToSegment 只能给出空 seq 与空预览。
@@ -691,6 +698,48 @@ function getState () {
   }
 }
 
+/* ---------------- 更新检测 ---------------- */
+const UPDATE_API = 'https://api.github.com/repos/FrishLuna/FrishLunaQQ/releases/latest'
+const UPDATE_URL = 'https://github.com/FrishLuna/FrishLunaQQ/releases'
+let updateCache = { at: 0, data: null }
+
+function cmpVersion (a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0)
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return d > 0 ? 1 : -1
+  }
+  return 0
+}
+
+async function checkUpdate () {
+  if (updateCache.data && Date.now() - updateCache.at < 10 * 60 * 1000) return updateCache.data
+  try {
+    const buf = await net.fetchBuffer(UPDATE_API, {
+      timeoutMs: 12000,
+      maxBytes: 1024 * 1024,
+      headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
+    })
+    const d = JSON.parse(buf.toString('utf8'))
+    const latest = String(d.tag_name || d.name || '').replace(/^v/i, '').trim()
+    if (!latest) throw new Error('上游未返回版本号')
+    const data = {
+      ok: true,
+      current: VERSION,
+      latest,
+      hasUpdate: cmpVersion(latest, VERSION) > 0,
+      url: d.html_url || UPDATE_URL,
+      name: String(d.name || ''),
+      publishedAt: String(d.published_at || '')
+    }
+    updateCache = { at: Date.now(), data }
+    return data
+  } catch (e) {
+    return { ok: false, current: VERSION, hasUpdate: false, error: String((e && e.message) || e) }
+  }
+}
+
 function publicConfig (cfg) {
   return {
     port: cfg.port,
@@ -709,7 +758,9 @@ function publicConfig (cfg) {
     obServerPost: cfg.obServerPost,
     obBindHost: cfg.obBindHost || '127.0.0.1',
     obNetwork: cfg.obNetwork,
-    pluginsMarketUrl: cfg.pluginsMarketUrl || ''
+    pluginsMarketUrl: cfg.pluginsMarketUrl || '',
+    proxyMode: net.proxyMode(),
+    httpProxy: cfg.httpProxy || ''
   }
 }
 
@@ -1227,8 +1278,18 @@ function createServer () {
         if (!body) return json(res, 400, { ok: false })
         const patch = {}
         for (const k of ['port', 'qqExe', 'autoStartQQ', 'autoInject', 'cmdPrefix', 'blockedGroups', 'theme', 'host',
-          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork', 'obEventFormat', 'messageSentEcho', 'pluginsMarketUrl']) {
+          'obServerPort', 'obServerToken', 'obServerReverse', 'obServerPost', 'obBindHost', 'obNetwork', 'obEventFormat', 'messageSentEcho', 'pluginsMarketUrl', 'proxyMode', 'httpProxy']) {
           if (k in body) patch[k] = body[k]
+        }
+        if ('proxyMode' in patch) {
+          const pm = String(patch.proxyMode || '').trim()
+          if (!['system', 'none', 'custom'].includes(pm)) return json(res, 400, { ok: false, message: '代理模式不合法' })
+          patch.proxyMode = pm
+        }
+        if ('httpProxy' in patch) {
+          const px = String(patch.httpProxy || '').trim()
+          if (px && !/^http:\/\/[^\s/]+(?::\d+)?\/?$/.test(px)) return json(res, 400, { ok: false, message: '代理地址不合法（形如 http://127.0.0.1:7897）' })
+          patch.httpProxy = px
         }
         if ('obBindHost' in patch) {
           /* 只收 0.0.0.0 / 回环 / 点分四段地址：填错会让监听起不来，报错要说清是哪一项 */
@@ -1292,6 +1353,11 @@ function createServer () {
 
 
     // ---------- 插件 ----------
+    // ---------- 更新检测 ----------
+    if (p === '/api/update/check' && method === 'GET') {
+      return json(res, 200, await checkUpdate())
+    }
+
     if (p === '/api/plugins' && method === 'GET') {
       return json(res, 200, { ok: true, plugins: plugins.list() })
     }

@@ -172,6 +172,24 @@ svg {
   background: var(--accent);
 }
 
+.update-tip {
+  width: 100%;
+  margin-top: auto;
+  margin-bottom: 2px;
+  padding: 5px 2px;
+  border-radius: 9px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 1.35;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.update-tip:hover { filter: brightness(1.15); }
+.update-tip[hidden] { display: none; }
+.update-tip + .theme-btn { margin-top: 0; }
 .theme-btn { margin-top: auto; }
 .theme-btn .ic-sun { display: none; }
 .theme-btn .ic-moon { display: block; }

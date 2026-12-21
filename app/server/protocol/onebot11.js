@@ -142,6 +142,14 @@ function kernelElementToSegment (el, deps) {
     const f = el.fileElement
     return { type: 'file', data: { file_id: String(f.fileId ?? ''), name: f.fileName || '' } }
   }
+  if (el.marketFaceElement) {
+    const m = el.marketFaceElement
+    return { type: 'mface', data: { summary: String(m.faceName || m.summary || '[表情]'), url: String(m.url || '') } }
+  }
+  if (el.multiMsgElement || el.multiForwardMsgElement || el.structLongMsgElement) {
+    const fw = el.multiMsgElement || el.multiForwardMsgElement || el.structLongMsgElement
+    return { type: 'forward', data: { id: String(fw.resId || fw.msgId || '') } }
+  }
   if (el.arkElement) return { type: 'json', data: { data: cardPayload(el.arkElement) } }
   /* XML 模板卡片（分享/小程序）接收端常是 lightAppElement：以前没有这一支，
      整段被兜底成 [unknown]，内容和发送者都给不出来 */
@@ -190,11 +198,12 @@ export function toMessageEvent (msg, deps) {
   if (!msg) return null
   const elements = msg.msgElements || msg.elements || []
   const message = elements.map((el) => kernelElementToSegment(el, deps)).filter(Boolean)
+  const RAW_LABEL = { image: '图片', record: '语音', video: '视频', file: '文件', json: '卡片', forward: '聊天记录', face: '表情', mface: '表情', dice: '骰子', rps: '猜拳' }
   const raw = message.map((s) => s.type === 'text' ? s.data.text
     : s.type === 'at' ? `[CQ:at,qq=${s.data.qq}]`
     : s.type === 'reply' && s.data.text
       ? `[回复 ${s.data.sender ? (s.data.sender.nickname || s.data.sender.user_id) + '：' : ''}${s.data.text}]`
-      : `[${s.type}]`).join('')
+      : `[${RAW_LABEL[s.type] || s.type}]`).join('')
   const isGroup = Number(msg.chatType) === 2
   /* 入站自带真 QQ 号就直接用，别依赖 uidmap 是否已经学到这条映射 */
   const userQq = Number(msg.senderUin) > 0

@@ -7,6 +7,7 @@ import * as uidmap from './uidmap.js'
 import * as store from './store.js'
 import { toMessageEvent, toRecallEvent } from './protocol/onebot11.js'
 import * as voice from './voice.js'
+import { isRemoteRef, materializeMedia, cleanupTempFiles } from './media-ref.js'
 
 export const events = new EventEmitter()
 
@@ -908,49 +909,109 @@ export function withAccount (key, fn) {
  * @param {object} params
  * @param {number} [timeoutMs=15000]
  */
-/* 语音转码：record 段 / send_record 先转 SILK 再翻译（与私有树 voice.js 同口径） */
-async function prepareVoice (action, params) {
+/* 出站媒体预处理：远程引用物化 + 语音转 SILK（与私有树同口径） */
+const MEDIA_LIMITS = {
+  image: { label: '图片', maxBytes: 30 * 1024 * 1024, timeoutMs: 60000 },
+  video: { label: '视频', maxBytes: 512 * 1024 * 1024, timeoutMs: 300000 },
+  record: { label: '语音', maxBytes: 20 * 1024 * 1024, timeoutMs: 60000 }
+}
+
+async function prepareOutboundMedia (action, params) {
   const p = (params && typeof params === 'object') ? params : {}
+  const tempFiles = []
   const out = Object.assign({}, p)
-  const conv = async (fp) => voice.transcodeToSilk(String(fp))
-  if (['send_msg', 'send_private_msg', 'send_group_msg', 'send_message'].includes(action) && Array.isArray(p.message)) {
-    const segs = []
-    for (const s of p.message) {
-      if (s && typeof s === 'object' && (s.type === 'record' || s.type === 'voice')) {
-        const d = (s.data && typeof s.data === 'object') ? s.data : s
-        const fp = d.path ?? d.file ?? ''
-        if (fp) {
-          const tr = await conv(fp)
-          const patch = { path: tr.path, file: tr.path }
-          if (!d.duration) patch.duration = tr.duration
-          segs.push(s.data && typeof s.data === 'object' ? Object.assign({}, s, { data: Object.assign({}, s.data, patch) }) : Object.assign({}, s, patch))
-          continue
-        }
-      }
-      segs.push(s)
-    }
-    out.message = segs
-  } else if (action === 'send_record' || action === 'sendRecord') {
-    const fp = p.file ?? p.path ?? ''
-    if (fp) { out.file = (await conv(fp)).path; out.path = out.file }
+  const seen = new Map()
+
+  const resolveRef = async (ref, kind) => {
+    const key = kind + ':' + ref
+    if (seen.has(key)) return seen.get(key)
+    const lim = MEDIA_LIMITS[kind] || MEDIA_LIMITS.image
+    const r = await materializeMedia(ref, lim)
+    if (r.temp) tempFiles.push(r.path)
+    seen.set(key, r.path)
+    return r.path
   }
-  return out
+
+  const fixSeg = async (s, kind) => {
+    const d = (s && s.data && typeof s.data === 'object') ? s.data : s
+    const raw = kind === 'image' ? (d.file ?? d.path ?? '') : (d.path ?? d.file ?? '')
+    if (!isRemoteRef(raw)) return s
+    const np = await resolveRef(String(raw), kind)
+    const patch = { file: np, path: np }
+    if (s && s.data && typeof s.data === 'object') return Object.assign({}, s, { data: Object.assign({}, s.data, patch) })
+    return Object.assign({}, s, patch)
+  }
+
+  /* 语音：物化后统一转 SILK，回填实际时长（用户显式给的时长优先） */
+  const fixRecord = async (s) => {
+    const s2 = await fixSeg(s, 'record')
+    const d = (s2 && s2.data && typeof s2.data === 'object') ? s2.data : s2
+    const rawPath = String((d.path ?? d.file ?? '') || '')
+    if (!rawPath) return s2
+    const tr = await voice.transcodeToSilk(rawPath)
+    if (tr.converted) tempFiles.push(tr.path)
+    const patch = { path: tr.path, file: tr.path }
+    if (!d.duration) patch.duration = tr.duration
+    if (s2 && s2.data && typeof s2.data === 'object') return Object.assign({}, s2, { data: Object.assign({}, s2.data, patch) })
+    return Object.assign({}, s2, patch)
+  }
+
+  if (['send_msg', 'send_private_msg', 'send_group_msg', 'send_message'].includes(action)) {
+    let msg = p.message
+    if (typeof msg === 'string' && msg.includes('[CQ:')) msg = parseCqString(msg)
+    if (Array.isArray(msg)) {
+      const segs = []
+      for (const s of msg) {
+        if (!s || typeof s !== 'object') { segs.push(s); continue }
+        const t = s.type
+        if (t === 'image') segs.push(await fixSeg(s, 'image'))
+        else if (t === 'video') segs.push(await fixSeg(s, 'video'))
+        else if (t === 'record' || t === 'voice') segs.push(await fixRecord(s))
+        else segs.push(s)
+      }
+      out.message = segs
+    }
+  } else if (action === 'send_image' || action === 'send_video' || action === 'send_record' || action === 'sendRecord') {
+    const kind = action === 'send_image' ? 'image' : (action === 'send_video' ? 'video' : 'record')
+    const raw = p.file ?? p.path ?? ''
+    if (isRemoteRef(raw)) {
+      const np = await resolveRef(String(raw), kind)
+      out.file = np
+      out.path = np
+    }
+    if (kind === 'record') {
+      const fp = String(out.file ?? out.path ?? '')
+      if (fp) {
+        const tr = await voice.transcodeToSilk(fp)
+        if (tr.converted) tempFiles.push(tr.path)
+        out.file = tr.path
+        out.path = tr.path
+        if (!out.duration) out.duration = tr.duration
+      }
+    }
+  }
+  return { params: out, tempFiles }
 }
 
 export async function callOn (key, action, params = {}, timeoutMs = 15000) {
   start()
   if (needsPeerUid(action, params)) await seedFriendUidTable(timeoutMs)
-  try { params = await prepareVoice(action, params) } catch (e) { return { ok: false, err: e.message, retcode: 1400 } }
+  let prep
+  try { prep = await prepareOutboundMedia(action, params) } catch (e) { return { ok: false, err: e.message, retcode: 1400 } }
+  params = prep.params
+  const cleanup = () => { try { cleanupTempFiles(prep.tempFiles) } catch {} }
   let t
   try {
     t = translate(action, params)
   } catch (e) {
+    cleanup()
     return { ok: false, err: e.message, retcode: 1400 } // 参数/翻译层错误
   }
   /* 消息操作必须落在消息所属账号上：跨账号静默改路由会作用到另一个账号的消息 */
   if (t && t.account) {
     const target = (key === null || key === undefined || key === '') ? String(selfId || '') : String(key)
     if (/^\d{5,12}$/.test(target) && t.account !== target) {
+      cleanup()
       return { ok: false, err: `该消息属于账号 ${t.account}，与目标账号 ${target} 不一致`, retcode: 1404 }
     }
   }
@@ -962,6 +1023,7 @@ export async function callOn (key, action, params = {}, timeoutMs = 15000) {
   }
   const acct = key ? bridge.byKey(key) : bridge.current()
   if (!acct || !acct.bridge.connected) {
+    cleanup()
     return {
       ok: false,
       err: key ? `账号 ${key} 未连接（请确认 QQ 已正常启动）` : '消息服务未连接（请确认 QQ 已正常启动并登录）',
@@ -990,7 +1052,8 @@ export async function callOn (key, action, params = {}, timeoutMs = 15000) {
         retcode: 1401
       })
     }, timeoutMs)
-    pending.set(my, { resolve, timer, chunks: {}, got: 0, pid: acct.pid })
+    const done = (v) => { cleanup(); resolve(v) }
+    pending.set(my, { resolve: done, timer, chunks: {}, got: 0, pid: acct.pid })
     try {
       acct.bridge.send({ cmd: 'op', name: t.name, args: t.args, seq: my })
     } catch (e) {

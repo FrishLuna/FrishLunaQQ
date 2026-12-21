@@ -8,6 +8,7 @@ import zlib from 'node:zlib'
 import { pathToFileURL } from 'node:url'
 import { ROOT, DATA_DIR, load } from './config.js'
 import * as bus from './bus.js'
+import * as net from './net.js'
 import * as kernel from './kernel.js'
 import * as obServer from './onebot-server.js'
 
@@ -485,27 +486,8 @@ const INDEX_URLS = () => {
   ]
 }
 
-async function fetchBuf (url, timeoutMs = 60000, onProgress) {
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) })
-  if (!res.ok) throw new Error('HTTP ' + res.status)
-  const total = Number(res.headers.get('content-length') || 0)
-  if (!res.body || !res.body.getReader) {
-    const ab = Buffer.from(await res.arrayBuffer())
-    if (onProgress) onProgress(ab.length, total)
-    return ab
-  }
-  const reader = res.body.getReader()
-  const chunks = []
-  let got = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(Buffer.from(value))
-    got += value.length
-    if (got > MAX_PLUGIN_ZIP * 2) throw new Error('文件过大')
-    if (onProgress) onProgress(got, total)
-  }
-  return Buffer.concat(chunks)
+function fetchBuf (url, timeoutMs = 60000, onProgress) {
+  return net.fetchBuffer(url, { timeoutMs, maxBytes: MAX_PLUGIN_ZIP * 2, onProgress })
 }
 
 export async function fetchIndex (force) {

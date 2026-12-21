@@ -1752,6 +1752,88 @@
     if (p.accent) $('#pref-accent-custom').value = p.accent
   }
 
+  /* ---------------- 代理设置（面板设置） ---------------- */
+  const proxyState = { mode: 'system', url: '' }
+
+  function renderProxyUI () {
+    $('#proxy-mode button').forEach((b) => b.classList.toggle('active', b.dataset.v === proxyState.mode))
+    const row = $('#proxy-url-row')
+    if (row) row.hidden = proxyState.mode !== 'custom'
+    const inp = $('#proxy-url')
+    if (inp && document.activeElement !== inp) inp.value = proxyState.url || ''
+  }
+
+  function proxyMsg (text, isErr) {
+    const el = $('#proxy-msg')
+    if (!el) return
+    el.textContent = text || ''
+    el.style.color = isErr ? 'var(--error)' : ''
+  }
+
+  async function loadProxySettings () {
+    const cfg = await getJSON('/api/config')
+    if (!cfg) return
+    proxyState.mode = cfg.proxyMode || 'system'
+    proxyState.url = cfg.httpProxy || ''
+    renderProxyUI()
+  }
+
+  async function saveProxySettings (patch) {
+    const r = await post('/api/config', patch)
+    if (r && r.ok) {
+      if (r.config) {
+        proxyState.mode = r.config.proxyMode || proxyState.mode
+        proxyState.url = r.config.httpProxy || ''
+      }
+      renderProxyUI()
+      proxyMsg('已保存')
+    } else {
+      proxyMsg((r && (r.message || r.text || r.error)) || '保存失败', true)
+    }
+  }
+
+  function initProxySettings () {
+    $('#proxy-mode button').forEach((b) => {
+      b.addEventListener('click', () => {
+        const m = b.dataset.v
+        if (m === proxyState.mode) return
+        proxyState.mode = m
+        renderProxyUI()
+        proxyMsg('')
+        if (m === 'custom') {
+          const inp = $('#proxy-url')
+          if (inp && !proxyState.url) { inp.focus(); return }
+        }
+        saveProxySettings({ proxyMode: m })
+      })
+    })
+    const inp = $('#proxy-url')
+    if (inp) {
+      const commit = () => {
+        const v = inp.value.trim()
+        if (v === proxyState.url) return
+        proxyState.url = v
+        saveProxySettings({ proxyMode: 'custom', httpProxy: v })
+      }
+      inp.addEventListener('change', commit)
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit() } })
+    }
+    loadProxySettings()
+  }
+
+  /* ---------------- 更新检测 ---------------- */
+  async function checkUpdate () {
+    try {
+      const r = await getJSON('/api/update/check')
+      if (!r || !r.ok || !r.hasUpdate) return
+      const tip = $('#update-tip')
+      if (!tip) return
+      tip.href = r.url || 'https://github.com/FrishLuna/FrishLunaQQ/releases'
+      tip.title = `当前 v${r.current}，最新 v${r.latest}`
+      tip.hidden = false
+    } catch {}
+  }
+
   function initPrefs () {
     $$('#pref-theme button').forEach((b) => {
       b.addEventListener('click', () => {
@@ -2480,6 +2562,8 @@
     initPrefs()
     initPlugins()
     syncPrefsUI()
+    try { initProxySettings() } catch (e) { console.error('代理设置初始化失败:', e) }
+    checkUpdate()
 
     pushSys('FrishLuna 控制台已就绪')
     await refreshState()

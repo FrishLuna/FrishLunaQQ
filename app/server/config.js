@@ -26,6 +26,9 @@ export const DEFAULTS = {
    * 用来防手滑往不该打扰的群发东西，默认为空，自己按需填。
    */
   blockedGroups: [],
+  /** 对外请求代理：system 系统代理 / none 不使用 / custom 自定义（地址见 httpProxy） */
+  proxyMode: 'system',
+  httpProxy: '',
   theme: 'dark',
   /** 内置 OneBot v11 协议端（onebot-server.js）：HTTP/WS 端口、令牌、反向 WS 列表 */
   obServerPort: 5760,
@@ -67,6 +70,8 @@ export function load () {
   let raw = null
   try { raw = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8')) } catch {}
   cache = Object.assign({}, DEFAULTS, raw || {})
+  /* 老配置只存过 httpProxy：升级后按自定义代理处理 */
+  if (raw && raw.proxyMode === undefined && String(raw.httpProxy || '').trim()) cache.proxyMode = 'custom'
   applyEnv(cache)
   // blockedGroups 允许写成数字/字符串混排，统一成字符串
   cache.blockedGroups = (cache.blockedGroups || []).map((x) => String(x).trim()).filter(Boolean)
