@@ -1,13 +1,13 @@
-/* pkt.c — wrapper.node SSO hook 模块
+/* pkt.c — wrapper.node SSO hook 模块（导出 initHook 等符号，接口与 QQ 自带模块同名）
  *
- * 背景结论：
+ * 2026-11-21 定位结论：
  *
  *   send 目标 = QQ 的 JS 参数转换器 (self, env, value)：
  *     typeof(object) 分支走 napi_coerce_to_string —— 把二进制 Buffer 强转成 UTF-8
  *     字符串再入库，二进制 (OIDB envelope) 含非法 UTF-8 序列时被 V8 替换成 U+FFFD，
  *     服务端解不开 → 145 "[oidb] invalid pkg and decode req failed"。
  *     这就是 JS 层 sendSsoCmdReqByContend 必挂 145 的根因。
- *   修法：Buffer 参数时绕过 coerce，用 QQ 自己的 resize（按版本实测）分配
+ *   解法：Buffer 参数时绕过 coerce，用 QQ 自己的 resize(RVA 版本表) 分配
  *     QQ 自定义字符串 (24B: byte0=flag, bit0=长标志; 短串 data=+1 len=flag>>1,
  *     长串 len=+8 ptr=+0x10)，memcpy 原始字节，长度语义与 QQ 完全一致。
  *     非 Buffer 参数一律回落原函数（trampoline），除 Buffer 外行为零变化。
@@ -16,7 +16,7 @@
  *     self+0x10 → 持有 {env=+0x18, deferred=+0x20} 的回调持有者；
  *     原版把响应拼成 {result:int32(self+0x18), errMsg:字符串(self+0x20),
  *     rsp:二进制字符串(self+0x38)} —— rsp 经 napi_create_string_utf8 二进制转
- *     UTF-8 也是有损的。修法：同样的对象再补一个 rspbuffer
+ *     UTF-8 也是有损的。解法：同样的对象再补一个 rspbuffer
  *     (napi_create_buffer_copy，字节无损)，resolve deferred 后清空挂起指针。
  *     JS 侧优先读 rspbuffer。
  *
@@ -24,11 +24,12 @@
  *     只搬移位置无关的序言指令（push/sub rsp/lea rsp 相对寻址），遇到
  *     rip 相对寻址或未知指令直接拒绝安装（宁可失败不猜）。
  *
- *   版本 RVA（wrapper.node，按版本实测定位）：
- *     9.9.36-53644: send=C3EE2F recv=24A6355 resize=77DE00
- *     9.9.37-54395: send=C5927F recv=24CC2B5 resize=78F800（字节级模式匹配）
+ *   版本 RVA（wrapper.node）：
+ *     9.9.36-53644: send=C3EE2F recv=24A6355 resize=77DE00（本机逆向+真机验证）
+ *     9.9.37-54395: send=C5927F recv=24CC2B5 resize=78F800（字节级模式匹配，
+ *                   send/recv 真机验证一致）
  *
- *   JS 接口：
+ *   JS 接口（与 QQ 自带模块同名兼容，多一个参数）：
  *     initHook(sendRva, recvRva, resizeRva) → boolean
  *     lastError() → string
  */
@@ -185,7 +186,7 @@ static inline size_t qstr_len(const void *s)
 }
 
 /* 安全取串：布局对不上就返回 0（调用方跳过该字段），绝不把可疑指针/长度交给 napi。
- * 教训：群戳回执比私戳长，走进长串分支 → 一次 napi_create_string_utf8
+ * 2026-11-21 教训：群戳回执比私戳长，走进长串分支 → 一次 napi_create_string_utf8
  * 拿着野指针读 → QQ 主进程崩（虫子图标崩溃上报）。宁可少一个字段，不许越界。 */
 static int qstr_safe(const void *s, const char **pp, size_t *pn)
 {
@@ -319,7 +320,7 @@ static void *__cdecl send_detour(void *self, napi_env env, napi_value value)
             size_t len = 0;
             if (N.get_buffer_info(env, value, &data, &len) == napi_ok && data) {
                 if (len >= 0xF0) {
-                    /* 反汇编结论：resize 开头 cmp rdx,0xF0 / jae throw ——
+                    /* 2026-11-21 反汇编定谳：resize 开头 cmp rdx,0xF0 / jae throw ——
                      * 240 是 QQ 自己写死的硬上限，不是分配器能力。绕法：
                      * 用 QQ 自己的 operator new（resize+0x38 的 e8 rel32 目标）分配
                      * (len|0xF)+1 字节，手动写长串布局（[0]=cap|1, [8]=len, [0x10]=ptr），
@@ -366,11 +367,11 @@ static void *__cdecl send_detour(void *self, napi_env env, napi_value value)
 
 /* ---------------- recv 替换 ----------------
  * 原版 operator()：{result, errMsg, rsp(utf8 有损)} → resolve deferred。
- * 修法：同样对象 + rspbuffer(napi_create_buffer_copy 无损)，除 create_object
+ * 做法：同样对象 + rspbuffer(napi_create_buffer_copy 无损)，除 create_object
  * 失败外任何路径都 resolve（原版失败会挂起 Promise，这里宁可回空不悬挂）。 */
 
 /* ---- recv：零 napi 的"记账 + 交还原函数" ----
- * 结论：在 recv 回调里自己 create_object/create_int32/resolve 会把 QQ 崩掉
+ * 2026-11-21 定谳：在 recv 回调里自己 create_object/create_int32/resolve 会把 QQ 崩掉
  * （日志停 enter 之后、create_int32 之前，崩溃模块 QQNT.dll；同 env 的 create_object
  * 反而通过 —— V8 isolate 状态不允许在这条 C++ 回调里造值）。
  * 改为：只 memcpy 出原始 rsp 字节入队，然后原样调回 QQ 自己的 operator()，
@@ -462,8 +463,8 @@ static void *__cdecl takerps_cb(napi_env env, void *info)
 }
 
 /* recv 侧有两种调用约定，由 initHook 第 4 个参数声明：
- *   obj  —— 老版（<=9.9.37）：回调只收 self，result 在 self+0x18、回执串在 self+0x38
- *   args —— 9.9.38 起：(impl, int result, errMsg, buf)，buf = {cap, size, data*}
+ *   'obj'  —— 老版（≤9.9.37）：回调只收 self，result 在 self+0x18、回执串在 self+0x38
+ *   'args' —— 9.9.38 起：(impl, int result, errMsg, buf)，buf = {cap, size, data*}
  * 无论哪种，四个寄存器一律原样透传，否则被 hook 的函数取不到 rdx/r8/r9。 */
 static void *__cdecl recv_detour(void *self, int result, void *a3, void *a4)
 {
@@ -580,7 +581,7 @@ static napi_value __cdecl inithook_cb(napi_env env, void *info)
             seterr("RVA 解析失败: send=%s recv=%s resize=%s", buf[0], buf[1], buf[2]);
             goto out;
         }
-        /* 第 4 个参数可选：args 表示 recv 回调是四参数新约定 */
+        /* 第 4 个参数可选：'args' 表示 recv 回调是四参数新约定 */
         g_recv_style = 0;
         if (argc >= 4) {
             char sty[16] = {0};
@@ -680,6 +681,453 @@ out:
     return ret;
 }
 
+/* ---------------- 推送处理函数 hook ----------------
+ * 目标：wrapper.node 里的 SSO 推送处理函数（OnOnlineDevListUpdated /
+ * "notify trans result" 所在函数）。x64 MSVC 约定前 4 参在 RCX/RDX/R8/R9，
+ * detour 记录参数值后完整转发给 trampoline，返回值透传。
+ * 序言均为 push* + sub rsp,imm32，可安全搬移。 */
+
+#define PUSH_MAX 8
+#define PUSH_LOG_MAX 64
+#define PUSH_DUMP_LEN 192
+#define PUSH_VEC_LEN 2048
+static struct {
+    unsigned long seq;
+    int idx;
+    uintptr_t a, b, c, d;
+    unsigned char dump[4][PUSH_DUMP_LEN];
+    unsigned short dlen[4];
+    unsigned char vec[PUSH_VEC_LEN];
+    unsigned short veclen;
+    uintptr_t vecaddr;
+} g_push_log[PUSH_LOG_MAX];
+static volatile LONG g_push_n;
+static volatile LONG g_push_seq;
+typedef void *(__cdecl *push_fn_t)(void *, void *, void *, void *);
+static push_fn_t g_orig_push[PUSH_MAX];
+static volatile LONG g_push_used[PUSH_MAX];
+static uintptr_t g_push_rva[PUSH_MAX];
+
+/* 只读校验：非空、已提交、无 PAGE_NOACCESS/PAGE_GUARD */
+static int can_read(const void *p, size_t n)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!p)
+        return 0;
+    if (VirtualQuery(p, &mbi, sizeof(mbi)) == 0)
+        return 0;
+    if (mbi.State != MEM_COMMIT)
+        return 0;
+    if (mbi.Protect & PAGE_NOACCESS || mbi.Protect & PAGE_GUARD)
+        return 0;
+    if ((uintptr_t)p + n < (uintptr_t)p)
+        return 0;
+    return 1;
+}
+
+/* 返回后快照：out buffer 通常在函数返回后才填好 */
+#define PUSH_POST_MAX 8
+#define PUSH_POST_LEN 512
+static struct {
+    unsigned long seq;
+    int idx;
+    unsigned short plen[4];
+    unsigned char pdump[4][PUSH_POST_LEN];
+} g_push_post[PUSH_POST_MAX];
+static volatile LONG g_push_post_n;
+
+static void push_record_post(int idx, void *a, void *b, void *c, void *d)
+{
+    LONG n = InterlockedIncrement(&g_push_post_n) - 1;
+    int slot = (int)(n % PUSH_POST_MAX);
+    void *args[4];
+    int i;
+    args[0] = a; args[1] = b; args[2] = c; args[3] = d;
+    g_push_post[slot].seq = (unsigned long)(n + 1);
+    g_push_post[slot].idx = idx;
+    for (i = 0; i < 4; i++) {
+        uintptr_t v = (uintptr_t)args[i];
+        g_push_post[slot].plen[i] = 0;
+        if (v > 0x10000 && can_read(args[i], PUSH_POST_LEN)) {
+            memcpy(g_push_post[slot].pdump[i], args[i], PUSH_POST_LEN);
+            g_push_post[slot].plen[i] = PUSH_POST_LEN;
+        }
+    }
+}
+
+static void push_record(int idx, void *a, void *b, void *c, void *d)
+{
+    /* 环形缓冲：按总计数取模，满了覆盖最旧的那条 */
+    LONG n = InterlockedIncrement(&g_push_n) - 1;
+    int slot = (int)(n % PUSH_LOG_MAX);
+    g_push_log[slot].seq = (unsigned long)(n + 1);
+    g_push_log[slot].idx = idx;
+    g_push_log[slot].a = (uintptr_t)a;
+    g_push_log[slot].b = (uintptr_t)b;
+    g_push_log[slot].c = (uintptr_t)c;
+    g_push_log[slot].d = (uintptr_t)d;
+    {
+        void *args[4];
+        int i;
+        args[0] = a; args[1] = b; args[2] = c; args[3] = d;
+        g_push_log[slot].veclen = 0;
+        g_push_log[slot].vecaddr = 0;
+        for (i = 0; i < 4; i++) {
+            uintptr_t v = (uintptr_t)args[i];
+            g_push_log[slot].dlen[i] = 0;
+            if (v > 0x10000 && can_read(args[i], PUSH_DUMP_LEN)) {
+                memcpy(g_push_log[slot].dump[i], args[i], PUSH_DUMP_LEN);
+                g_push_log[slot].dlen[i] = PUSH_DUMP_LEN;
+            }
+            /* 识别 std::vector<uint8_t>：前 24 字节是 begin/end/cap 且单调递增。
+               i==0 是 this 指针，指向的对象头部常被误判，跳过 */
+            if (i == 0 || g_push_log[slot].veclen || v <= 0x10000 || !can_read(args[i], 24))
+                continue;
+            {
+                uint64_t p1 = 0, p2 = 0, p3 = 0;
+                uint64_t n;
+                memcpy(&p1, (char *)args[i], 8);
+                memcpy(&p2, (char *)args[i] + 8, 8);
+                memcpy(&p3, (char *)args[i] + 16, 8);
+                if (p1 <= 0x10000 || p1 >= p2 || p2 > p3)
+                    continue;
+                n = p2 - p1;
+                if (n == 0 || n > PUSH_VEC_LEN)
+                    continue;
+                if (!can_read((void *)(uintptr_t)p1, (size_t)n))
+                    continue;
+                memcpy(g_push_log[slot].vec, (void *)(uintptr_t)p1, (size_t)n);
+                g_push_log[slot].veclen = (unsigned short)n;
+                g_push_log[slot].vecaddr = (uintptr_t)p1;
+            }
+        }
+    }
+}
+
+#define DEF_PUSH_DETOUR(N)                                                        \
+    static void *__cdecl push_detour##N(void *a, void *b, void *c, void *d)       \
+    {                                                                             \
+        void *r;                                                                   \
+        push_record(N, a, b, c, d);                                               \
+        r = g_orig_push[N](a, b, c, d);                                           \
+        push_record_post(N, a, b, c, d);                                          \
+        return r;                                                                  \
+    }
+DEF_PUSH_DETOUR(0)
+DEF_PUSH_DETOUR(1)
+DEF_PUSH_DETOUR(2)
+DEF_PUSH_DETOUR(3)
+DEF_PUSH_DETOUR(4)
+DEF_PUSH_DETOUR(5)
+DEF_PUSH_DETOUR(6)
+DEF_PUSH_DETOUR(7)
+
+static void *const g_push_detours[PUSH_MAX] = {
+    (void *)push_detour0, (void *)push_detour1, (void *)push_detour2, (void *)push_detour3,
+    (void *)push_detour4, (void *)push_detour5, (void *)push_detour6, (void *)push_detour7
+};
+
+static napi_value __cdecl initpush_cb(napi_env env, void *info)
+{
+    napi_value ret = NULL;
+    bool ok = false;
+    (void)info;
+    if (!N.create_function) { seterr("napi 未解析"); goto out; }
+    {
+        size_t argc = 1;
+        napi_value argv[1];
+        char buf[32] = {0};
+        size_t n = 0;
+        uintptr_t rva;
+        unsigned char *base;
+        unsigned char *target;
+        size_t steal;
+        void *tramp;
+        int slot;
+
+        if (N_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+            seterr("initPushHook 需要 1 个参数: rva (hex)");
+            goto out;
+        }
+        if (N.get_value_string_utf8(env, argv[0], NULL, 0, &n) != napi_ok || n == 0 || n > 20) {
+            seterr("参数不是十六进制字符串");
+            goto out;
+        }
+        N.get_value_string_utf8(env, argv[0], buf, sizeof(buf), NULL);
+        rva = parse_hex(buf);
+        if (!rva) { seterr("RVA 解析失败: %s", buf); goto out; }
+
+        if (!resolve_napi()) goto out;
+
+        base = (unsigned char *)GetModuleHandleW(L"wrapper.node");
+        if (!base) { seterr("wrapper.node 未加载"); goto out; }
+        target = base + rva;
+
+        /* 同一 RVA 重复挂载：幂等返回成功（序言已被改写，再 patch 必失败） */
+        for (slot = 0; slot < PUSH_MAX; slot++) {
+            if (g_push_used[slot] && g_push_rva[slot] == rva) {
+                g_err[0] = 0;
+                plog("[initpush] rva=%s already hooked at slot=%d", buf, slot);
+                ok = true;
+                goto out;
+            }
+        }
+
+        /* 找一个空闲槽位 */
+        for (slot = 0; slot < PUSH_MAX; slot++) {
+            if (InterlockedCompareExchange(&g_push_used[slot], 1, 0) == 0)
+                break;
+        }
+        if (slot >= PUSH_MAX) { seterr("推送 hook 槽位已满（最多 %d 个）", PUSH_MAX); goto out; }
+
+        steal = pi_consume(target, 14);
+        if (!steal) {
+            seterr("序言校验失败（rva=%s）：函数头不是可搬移指令", buf);
+            InterlockedExchange(&g_push_used[slot], 0);
+            goto out;
+        }
+        tramp = alloc_trampoline(target, steal);
+        if (!tramp) {
+            seterr("push trampoline 分配失败");
+            InterlockedExchange(&g_push_used[slot], 0);
+            goto out;
+        }
+        g_orig_push[slot] = (push_fn_t)tramp;
+        if (!patch14(target, g_push_detours[slot])) {
+            seterr("push patch 失败");
+            VirtualFree(tramp, 0, MEM_RELEASE);
+            g_orig_push[slot] = NULL;
+            InterlockedExchange(&g_push_used[slot], 0);
+            goto out;
+        }
+        g_push_rva[slot] = rva;
+        g_err[0] = 0;
+        plog("[initpush] slot=%d rva=%s target=%p", slot, buf, target);
+        ok = true;
+    }
+out:
+    if (N.get_boolean) N.get_boolean(env, ok, &ret);
+    return ret;
+}
+
+/* 安全追加：snprintf 截断时返回"想写的长度"，直接累加会让 cap-off 下溢成巨大值 */
+static void js_app(char *buf, size_t cap, size_t *off, const char *fmt, ...)
+{
+    va_list ap;
+    int w;
+    if (*off + 1 >= cap)
+        return;
+    va_start(ap, fmt);
+    w = vsnprintf(buf + *off, cap - *off, fmt, ap);
+    va_end(ap);
+    if (w < 0) {
+        *off = cap - 1;
+        return;
+    }
+    if ((size_t)w >= cap - *off) {
+        *off = cap - 1;
+        return;
+    }
+    *off += (size_t)w;
+}
+
+static napi_value __cdecl takepushpost_cb(napi_env env, void *info)
+{
+    napi_value v = NULL;
+    char *json;
+    int i, k, cnt;
+    size_t cap, off = 0;
+    (void)info;
+
+    cnt = (int)g_push_post_n;
+    if (cnt > PUSH_POST_MAX) cnt = PUSH_POST_MAX;
+    cap = (size_t)cnt * 4400 + 256;
+    json = (char *)malloc(cap);
+    if (!json) {
+        if (N.create_string_utf8) N.create_string_utf8(env, "[]", 2, &v);
+        return v;
+    }
+    js_app(json, cap, &off, "[");
+    for (i = 0; i < cnt; i++) {
+        js_app(json, cap, &off, "%s{\"seq\":%lu,\"i\":%d", i ? "," : "",
+            g_push_post[i].seq, g_push_post[i].idx);
+        for (k = 0; k < 4; k++) {
+            int j;
+            if (!g_push_post[i].plen[k])
+                continue;
+            js_app(json, cap, &off, ",\"p%d\":\"", k + 1);
+            for (j = 0; j < g_push_post[i].plen[k]; j++)
+                js_app(json, cap, &off, "%02x", g_push_post[i].pdump[k][j]);
+            js_app(json, cap, &off, "\"");
+        }
+        js_app(json, cap, &off, "}");
+    }
+    js_app(json, cap, &off, "]");
+    if (N.create_string_utf8) N.create_string_utf8(env, json, off, &v);
+    free(json);
+    return v;
+}
+
+static napi_value __cdecl takepush_cb(napi_env env, void *info)
+{
+    napi_value v = NULL;
+    char *json;
+    int order[PUSH_LOG_MAX];
+    int oc = 0, a, b2;
+    size_t cap, off = 0;
+    unsigned long since = 0, maxseq = 0;
+
+    /* 可选参数 1：lastSeq，只返回 seq > since 的记录（增量轮询） */
+    {
+        size_t argc = 1;
+        napi_value argv[1];
+        if (N_get_cb_info && N_get_cb_info(env, info, &argc, argv, NULL, NULL) == napi_ok && argc >= 1) {
+            char sbuf[24] = {0};
+            size_t sn = 0;
+            if (N.get_value_string_utf8(env, argv[0], NULL, 0, &sn) == napi_ok && sn > 0 && sn < sizeof(sbuf)) {
+                N.get_value_string_utf8(env, argv[0], sbuf, sizeof(sbuf), NULL);
+                since = (unsigned long)strtoul(sbuf, NULL, 10);
+            }
+        }
+    }
+
+    /* 收集有效槽位（环形缓冲顺序不可靠，必须按 seq 排） */
+    for (a = 0; a < PUSH_LOG_MAX; a++) {
+        if (g_push_log[a].seq == 0)
+            continue;
+        if (since && g_push_log[a].seq <= since)
+            continue;
+        order[oc++] = a;
+        if (g_push_log[a].seq > maxseq)
+            maxseq = g_push_log[a].seq;
+    }
+    /* 无 since：只保留 seq 最大的 5 条 */
+    if (!since && oc > 5) {
+        unsigned long lo = maxseq > 4 ? maxseq - 4 : 1;
+        oc = 0;
+        for (a = 0; a < PUSH_LOG_MAX; a++) {
+            if (g_push_log[a].seq >= lo)
+                order[oc++] = a;
+        }
+    }
+    /* 增量模式最多 16 条 */
+    if (since && oc > 16) {
+        /* 先排序再截尾 */
+        for (a = 0; a < oc; a++)
+            for (b2 = a + 1; b2 < oc; b2++)
+                if (g_push_log[order[b2]].seq < g_push_log[order[a]].seq) {
+                    int t = order[a]; order[a] = order[b2]; order[b2] = t;
+                }
+        for (a = 0; a < 16; a++)
+            order[a] = order[oc - 16 + a];
+        oc = 16;
+    }
+    /* 按 seq 升序 */
+    for (a = 0; a < oc; a++)
+        for (b2 = a + 1; b2 < oc; b2++)
+            if (g_push_log[order[b2]].seq < g_push_log[order[a]].seq) {
+                int t = order[a]; order[a] = order[b2]; order[b2] = t;
+            }
+
+    cap = (size_t)oc * 6200 + 256;
+    json = (char *)malloc(cap);
+    if (!json) {
+        if (N.create_string_utf8) N.create_string_utf8(env, "[]", 2, &v);
+        return v;
+    }
+    js_app(json, cap, &off, "[");
+    for (a = 0; a < oc; a++) {
+        int i = order[a];
+        int k;
+        js_app(json, cap, &off, "%s{\"seq\":%lu,\"i\":%d,\"a\":\"%llx\",\"b\":\"%llx\",\"c\":\"%llx\",\"d\":\"%llx\"",
+            a ? "," : "",
+            g_push_log[i].seq,
+            g_push_log[i].idx,
+            (unsigned long long)g_push_log[i].a,
+            (unsigned long long)g_push_log[i].b,
+            (unsigned long long)g_push_log[i].c,
+            (unsigned long long)g_push_log[i].d);
+        for (k = 1; k < 4; k++) {
+            if (!g_push_log[i].dlen[k])
+                continue;
+            js_app(json, cap, &off, ",\"d%d\":\"", k);
+            {
+                int j;
+                for (j = 0; j < g_push_log[i].dlen[k] && off + 3 < cap; j++)
+                    js_app(json, cap, &off, "%02x", g_push_log[i].dump[k][j]);
+            }
+            js_app(json, cap, &off, "\"");
+        }
+        if (g_push_log[i].veclen && off + (size_t)g_push_log[i].veclen * 2 + 64 < cap) {
+            int j;
+            js_app(json, cap, &off, ",\"vn\":%u,\"va\":\"%llx\",\"v\":\"",
+                (unsigned)g_push_log[i].veclen,
+                (unsigned long long)g_push_log[i].vecaddr);
+            for (j = 0; j < g_push_log[i].veclen; j++)
+                js_app(json, cap, &off, "%02x", g_push_log[i].vec[j]);
+            js_app(json, cap, &off, "\"");
+        }
+        js_app(json, cap, &off, "}");
+        if (off + 6300 >= cap) break;
+    }
+    js_app(json, cap, &off, "]");
+    if (N.create_string_utf8) N.create_string_utf8(env, json, off, &v);
+    free(json);
+    return v;
+}
+
+/* 读任意可读内存（hex 返回），用于交互式追查结构体字段 */
+static napi_value __cdecl readmem_cb(napi_env env, void *info)
+{
+    napi_value v = NULL;
+    size_t argc = 2;
+    napi_value argv[2];
+    char abuf[32] = {0};
+    char lbuf[16] = {0};
+    uintptr_t addr;
+    size_t len;
+    unsigned char *buf;
+    char *hex;
+    size_t i;
+
+    if (N_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 2) {
+        seterr("readMem 需要 2 个参数: addr(hex), len");
+        if (N.create_string_utf8) N.create_string_utf8(env, "", 0, &v);
+        return v;
+    }
+    N.get_value_string_utf8(env, argv[0], abuf, sizeof(abuf), NULL);
+    N.get_value_string_utf8(env, argv[1], lbuf, sizeof(lbuf), NULL);
+    addr = parse_hex(abuf);
+    len = (size_t)strtoul(lbuf, NULL, 10);
+    if (!addr || !len || len > 4096) {
+        seterr("参数非法: addr=%s len=%s（len 上限 4096）", abuf, lbuf);
+        if (N.create_string_utf8) N.create_string_utf8(env, "", 0, &v);
+        return v;
+    }
+    if (!can_read((void *)addr, len)) {
+        seterr("地址不可读: %s", abuf);
+        if (N.create_string_utf8) N.create_string_utf8(env, "", 0, &v);
+        return v;
+    }
+    buf = (unsigned char *)malloc(len);
+    hex = (char *)malloc(len * 2 + 1);
+    if (!buf || !hex) {
+        free(buf); free(hex);
+        if (N.create_string_utf8) N.create_string_utf8(env, "", 0, &v);
+        return v;
+    }
+    memcpy(buf, (void *)addr, len);
+    for (i = 0; i < len; i++) {
+        hex[i * 2] = "0123456789abcdef"[buf[i] >> 4];
+        hex[i * 2 + 1] = "0123456789abcdef"[buf[i] & 0xF];
+    }
+    hex[len * 2] = 0;
+    if (N.create_string_utf8) N.create_string_utf8(env, hex, len * 2, &v);
+    free(buf);
+    free(hex);
+    return v;
+}
+
 /* ---------------- 模块注册 ---------------- */
 
 static napi_value __cdecl reg_lasterr(napi_env env, void *info)
@@ -705,6 +1153,14 @@ __declspec(dllexport) napi_value napi_register_module_v1(napi_env env, napi_valu
             N.set_named_property(env, exports, "lastError", fn);
         if (N.create_function(env, "takeRsp", NAPI_AUTO_LENGTH, (void *)takerps_cb, NULL, &fn) == napi_ok)
             N.set_named_property(env, exports, "takeRsp", fn);
+        if (N.create_function(env, "initPushHook", NAPI_AUTO_LENGTH, (void *)initpush_cb, NULL, &fn) == napi_ok)
+            N.set_named_property(env, exports, "initPushHook", fn);
+        if (N.create_function(env, "takePush", NAPI_AUTO_LENGTH, (void *)takepush_cb, NULL, &fn) == napi_ok)
+            N.set_named_property(env, exports, "takePush", fn);
+        if (N.create_function(env, "takePushPost", NAPI_AUTO_LENGTH, (void *)takepushpost_cb, NULL, &fn) == napi_ok)
+            N.set_named_property(env, exports, "takePushPost", fn);
+        if (N.create_function(env, "readMem", NAPI_AUTO_LENGTH, (void *)readmem_cb, NULL, &fn) == napi_ok)
+            N.set_named_property(env, exports, "readMem", fn);
     }
     return exports;
 }
