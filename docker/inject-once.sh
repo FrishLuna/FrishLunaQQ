@@ -47,10 +47,11 @@ login_window_up() {
 }
 
 while true; do
-  for pid in $(pgrep -f '^/opt/QQ/qq .*--no-sandbox' 2>/dev/null); do
-    # 子进程（--type=renderer/gpu/zygote）不注入
+  for pid in $(pgrep -f '^/opt/QQ/qq --no-sandbox' 2>/dev/null); do
+    # 只认主进程：命令行必须恰好是 "/opt/QQ/qq --no-sandbox"（--type=renderer/gpu/zygote 子进程一律跳过）
     cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
-    case "$cmd" in *--type=*) continue ;; esac
+    cmd=${cmd% }
+    [ "$cmd" = "/opt/QQ/qq --no-sandbox" ] || continue
     # 已注入：记下 pid 即可
     if grep -q 'libfrishluna-payload.so' "/proc/$pid/maps" 2>/dev/null; then
       grep -q "^$pid$" "$SEEN" 2>/dev/null || echo "$pid" >> "$SEEN"
@@ -72,9 +73,17 @@ while true; do
       echo "w$pid" >> "$SEEN"
       log "wait15 pid=$pid"
       sleep 15
+      # 等完还在、还是主进程才继续；否则清掉标记，别对已退出 pid 白等冷却
+      cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null); cmd=${cmd% }
+      if [ "$cmd" != "/opt/QQ/qq --no-sandbox" ]; then
+        sed -i "/^w$pid$/d" "$SEEN" 2>/dev/null || true
+        continue
+      fi
       grep -q 'libfrishluna-payload.so' "/proc/$pid/maps" 2>/dev/null && continue
       login_window_up "$pid" && continue
     fi
+    cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null); cmd=${cmd% }
+    [ "$cmd" = "/opt/QQ/qq --no-sandbox" ] || continue
     log "inject pid=$pid"
     python3 "$INJECTOR" --pid "$pid" --lib "$LIB" >> "$LOG" 2>&1
     if grep -q 'libfrishluna-payload.so' "/proc/$pid/maps" 2>/dev/null; then
