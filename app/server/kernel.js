@@ -849,6 +849,40 @@ function translate (action, params) {
       return { name: 'pttTrans', args: { type: String(p.type || 'group'), id: String(p.id || ''), meta: p.meta || null } }
     case 'get_version_info':
       return null // 静态信息，不进内核
+    case 'apiGw':
+      return { name: 'apiGw', args: { service: String(p.service ?? ''), method: String(p.method ?? ''), hex: String(p.hex ?? p.body_hex ?? '') } }
+    case 'groupMembersOidb':
+      return { name: 'groupMembersOidb', args: { id: String(p.id || '') } }
+    case 'listPtt':
+      return { name: 'listPtt', args: { type: String(p.type || 'group'), id: String(p.id || ''), count: Number(p.count || 50) } }
+    case 'msgDetail':
+      return { name: 'msgDetail', args: { type: String(p.type || 'group'), id: String(p.id || ''), msgId: String(p.msgId || '') } }
+    case 'nativeCheck':
+      return { name: 'nativeCheck', args: {} }
+    case 'pttCheck':
+      return { name: 'pttCheck', args: { type: String(p.type || 'group'), id: String(p.id || ''), msgId: String(p.msgId || '') } }
+    case 'pttMeta':
+      return { name: 'pttMeta', args: { msgId: String(p.msgId || '') } }
+    case 'pttRun':
+      return { name: 'pttRun', args: { type: String(p.type || 'group'), id: String(p.id || ''), pick: String(p.pick || 'msgId') } }
+    case 'pttTrig':
+      return { name: 'pttTrig', args: { type: String(p.type || 'group'), id: String(p.id || ''), msgId: String(p.msgId || '') } }
+    case 'pushHook':
+      return { name: 'pushHook', args: { rva: String(p.rva || '') } }
+    case 'pushTake':
+      return { name: 'pushTake', args: {} }
+    case 'pushTakePost':
+      return { name: 'pushTakePost', args: {} }
+    case 'pushWatch':
+      return { name: 'pushWatch', args: {} }
+    case 'pushWatchHits':
+      return { name: 'pushWatchHits', args: {} }
+    case 'pushWatchStat':
+      return { name: 'pushWatchStat', args: {} }
+    case 'pushWatchStop':
+      return { name: 'pushWatchStop', args: {} }
+    case 'readMem':
+      return { name: 'readMem', args: { addr: String(p.addr || ''), len: Number(p.len || 128) } }
     default:
       throw new Error(`暂不支持该功能：${action}`)
   }

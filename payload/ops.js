@@ -39,7 +39,24 @@
     { group: 'account', name: 'profileSet', desc: '改昵称/签名' },
     { group: 'account', name: 'selfInfo', desc: '登录账号信息' },
     { group: 'account', name: 'userProfile', desc: 'QQ 资料与等级（OIDB）' },
-    { group: 'diag', name: 'services', desc: '服务可用性' }
+    { group: 'diag', name: 'services', desc: '服务可用性' },
+    { group: 'msg', name: 'pushHook', desc: '推送函数 hook' },
+    { group: 'msg', name: 'pushTake', desc: '读推送参数' },
+    { group: 'msg', name: 'pushTakePost', desc: '读返回后内存' },
+    { group: 'msg', name: 'readMem', desc: '读内存' },
+    { group: 'msg', name: 'pttTrig', desc: '触发语音转写' },
+    { group: 'msg', name: 'nativeCheck', desc: '底层模块状态' },
+    { group: 'msg', name: 'pushWatch', desc: '0x210 自动捕获' },
+    { group: 'msg', name: 'pushWatchStop', desc: '停止捕获' },
+    { group: 'msg', name: 'pushWatchStat', desc: '捕获状态' },
+    { group: 'msg', name: 'pushWatchHits', desc: '捕获结果' },
+    { group: 'msg', name: 'listPtt', desc: '列语音消息' },
+    { group: 'msg', name: 'msgDetail', desc: '消息详情' },
+    { group: 'msg', name: 'ssoRaw', desc: '裸包发送' },
+    { group: 'msg', name: 'apiGw', desc: 'API 网关' },
+    { group: 'account', name: 'setGroupAvatar', desc: '换群头像' },
+    { group: 'msg', name: 'profileCache', desc: '用户详情缓存' },
+    { group: 'msg', name: 'pttMeta', desc: '语音转写元信息' },
   ]
 
   function needSession () {
@@ -2774,6 +2791,378 @@
       }
       return '已把 ' + uuid.slice(0, 16) + '… 移到 ' + dest
     })
+  }
+
+
+  /* ===== 以下为同步自私有树：语音/调试/观察类 OPS ===== */
+  /* 换群头像：上传在 media.js（Highway cmdId 3000 + 群号 extend），这里只做转发 */
+  OPS.setGroupAvatar = function (a) {
+    var m = globalThis.__fl_media
+    if (!m || typeof m.setGroupAvatar !== 'function') throw new Error('头像上传组件未就绪，请重新连接 QQ 后重试')
+    return m.setGroupAvatar(a || {})
+  }
+
+  OPS.profileCache = function (a) {
+    var bag = globalThis.__fl_profile || {}
+    var keys = Object.keys(bag)
+    var sample = keys.slice(0, 5).map(function (k) { return { uid: k, v: bag[k] } })
+    return JSON.stringify({ n: keys.length, sample: sample })
+  }
+
+  OPS.pttMeta = function (a) {
+    var store = globalThis.__fl_pttmeta || {}
+    var id = a && a.msgId
+    if (id) return JSON.stringify(store[String(id)] || null)
+    return JSON.stringify(Object.keys(store).slice(-20).map(function (k) { return store[k] }))
+  }
+
+  OPS.pushHook = function (a) {
+    var hm = nativeHookMod()
+    if (!hm) return 'FAIL: nativeHookMod 返回 null（模块未加载）'
+    if (typeof hm.initPushHook !== 'function') return 'FAIL: 模块无 initPushHook（' + Object.keys(hm).join(',') + '）'
+    var rva = String((a && a.rva) || '').replace(/^0x/i, '')
+    if (!/^[0-9a-fA-F]{4,16}$/.test(rva)) return 'FAIL: RVA 格式不对: ' + rva
+    var ok
+    try { ok = hm.initPushHook(rva) }
+    catch (e) { return 'FAIL: initPushHook 抛错: ' + String((e && e.message) || e) }
+    var le = ''
+    try { le = String((hm.lastError && hm.lastError()) || '') } catch (e) {}
+    if (ok) return 'OK: 已挂 ' + rva + (le ? '（lastError=' + le + '）' : '')
+    return 'FAIL: initPushHook 返回 false' + (le ? '，原因：' + le : '（lastError 为空）')
+  }
+
+  OPS.pushTake = function () {
+    var hm = nativeHookMod()
+    if (!hm || typeof hm.takePush !== 'function') throw new Error('底层模块不支持 takePush')
+    return hm.takePush()
+  }
+
+  OPS.pushTakePost = function () {
+    var hm = nativeHookMod()
+    if (!hm || typeof hm.takePushPost !== 'function') throw new Error('底层模块不支持 takePushPost')
+    return hm.takePushPost()
+  }
+
+  /* 读任意可读内存（交互式追结构体用） */
+  OPS.readMem = function (a) {
+    var hm = nativeHookMod()
+    if (!hm || typeof hm.readMem !== 'function') throw new Error('底层模块不支持 readMem')
+    var addr = String((a && a.addr) || '').replace(/^0x/i, '')
+    var len = Number((a && a.len) || 128)
+    if (!/^[0-9a-fA-F]{4,16}$/.test(addr)) throw new Error('需要地址（hex）')
+    return hm.readMem(addr, String(len))
+  }
+
+  /* 触发一次语音转写（translatePtt2Text），配合收包 hook 观察 0x210 推送 */
+  OPS.pttTrig = function (a) {
+   try {
+    var ms = svc('getMsgService')
+    if (typeof ms.translatePtt2Text !== 'function') return 'no translatePtt2Text'
+    var peer = String((a && a.id) || '')
+    var isGroup = String((a && a.type) || 'group') !== 'private'
+    var contact = { chatType: isGroup ? 2 : 1, peerUid: peer, guildId: '' }
+    return new Promise(function (res, rej) {
+      var p = ms.getMsgsIncludeSelf(contact, '0', 15, true)
+      if (!p || typeof p.then !== 'function') return rej(new Error('取消息失败'))
+      p.then(function (r) {
+        var arr = list(r && (r.msgList || r))
+        var best = null
+        for (var i = 0; i < arr.length; i++) {
+          var els = arr[i].elements || []
+          for (var j = 0; j < els.length; j++) {
+            if (!els[j] || !els[j].pttElement) continue
+            var t = Number(arr[i].msgTime) || 0
+            var dur = Number(els[j].pttElement.duration) || 0
+            var want = String((a && a.msgId) || '')
+            var score
+            if (want) {
+              /* 指定 msgId：精确命中 */
+              score = String(arr[i].msgId) === want ? 1e18 : -1
+            } else {
+              score = (dur > 0 ? 1e12 : 0) + t
+            }
+            if (!best || score > best.t) best = { msg: arr[i], el: els[j], t: score, dur: dur }
+          }
+        }
+        if (!best) return res(JSON.stringify({ found: false }))
+        var mid = String(best.msg.msgId)
+        var out = { msgId: mid, seq: Number(best.msg.msgSeq) || 0 }
+        out.diag = {
+          msgKeys: Object.keys(best.msg),
+          senderUin: String(best.msg.senderUin || ''),
+          senderUid: String(best.msg.senderUid || ''),
+          el: {
+            fileId: best.el.pttElement.fileId,
+            md5: best.el.pttElement.md5HexStr,
+            dur: best.el.pttElement.duration,
+            size: best.el.pttElement.fileSize,
+            fmt: best.el.pttElement.formatType,
+            uuid: String(best.el.pttElement.fileUuid || '').slice(0, 20)
+          }
+        }
+        try {
+          var pe = (best.el && best.el.pttElement) || best.el
+          var ret = ms.translatePtt2Text(BigInt(mid), contact, pe)
+          if (ret && typeof ret.then === 'function') ret.then(function (x) { out.accept = JSON.stringify(x).slice(0, 120) }, function (e) { out.rej = String((e && e.message) || e) })
+          else out.accept = String(ret)
+        } catch (e) { out.throw = String((e && e.message) || e) }
+        setTimeout(function () { res(JSON.stringify(out)) }, 8000)
+      }, function (e) { rej(new Error(String((e && e.message) || e))) })
+    })
+   } catch (_e) { return 'ERR ' + String((_e && _e.stack) || _e).slice(0, 300) }
+  }
+
+
+  OPS.nativeCheck = function () {
+    var hm = nativeHookMod()
+    if (!hm) return JSON.stringify({ has: false, hint: 'nativeHookMod 返回 null' })
+    return JSON.stringify({
+      has: true,
+      keys: Object.keys(hm),
+      initPushHook: typeof hm.initPushHook,
+      takePush: typeof hm.takePush,
+      readMem: typeof hm.readMem,
+      initHook: typeof hm.initHook
+    })
+  }
+
+  /* 0x210 自动捕获：常驻轮询 takePush 增量，命中 msgType=528 / subType=61 就落 globalThis.__fl_0210 */
+  OPS.pushWatch = function (a) {
+    var hm = nativeHookMod()
+    if (!hm || typeof hm.takePush !== 'function') return 'FAIL: 模块不支持 takePush'
+    if (globalThis.__fl_push_watch && globalThis.__fl_push_watch.timer) {
+      return '已运行（last=' + globalThis.__fl_push_watch.last + ' scanned=' + globalThis.__fl_push_watch.scanned + ' hits=' + globalThis.__fl_push_watch.hits.length + '）'
+    }
+    /* 启动时自动挂 hook（幂等，重复调用安全） */
+    if (typeof hm.initPushHook === 'function') {
+      var rvas = ['2688dbc', '3ffad38', '3092520', '189f6bc', '3bed702']
+      for (var ri = 0; ri < rvas.length; ri++) {
+        try { hm.initPushHook(rvas[ri]) } catch (e0) {}
+      }
+    }
+    var st = globalThis.__fl_push_watch = { last: 0, scanned: 0, hits: [], timer: null, started: Date.now() }
+    st.timer = setInterval(function () {
+      try {
+        var raw = hm.takePush(String(st.last))
+        var arr = JSON.parse(raw || '[]')
+        for (var i = 0; i < arr.length; i++) {
+          var r = arr[i]
+          var sq = Number(r.seq) || 0
+          if (sq <= st.last) continue
+          st.last = sq
+          st.scanned++
+          var hex = String(r.v || '')
+          if (!hex) continue
+          var hit = 0
+          if (hex.indexOf('189004') >= 0 || hex.indexOf('089004') >= 0) hit = 528
+          else if (hex.indexOf('183d') >= 0) hit = 61
+          if (hit) {
+            st.hits.push({ seq: sq, slot: r.i, mt: hit, at: Date.now(), hex: hex.slice(0, 1600) })
+            if (st.hits.length > 20) st.hits.shift()
+            try { emit({ evt: '0210-hit', mt: hit, seq: sq }) } catch (e3) {}
+          }
+        }
+      } catch (e2) {}
+    }, 1500)
+    return '已启动轮询（1.5s）'
+  }
+
+  OPS.pushWatchStop = function () {
+    var st = globalThis.__fl_push_watch
+    if (st && st.timer) { clearInterval(st.timer); st.timer = null }
+    return '已停止'
+  }
+
+  OPS.pushWatchStat = function () {
+    var st = globalThis.__fl_push_watch
+    if (!st) return JSON.stringify({ running: false })
+    var last = st.hits.length ? st.hits[st.hits.length - 1] : null
+    return JSON.stringify({
+      running: !!st.timer,
+      last: st.last,
+      scanned: st.scanned,
+      hits: st.hits.length,
+      uptime: Math.round((Date.now() - st.started) / 1000),
+      latest: last ? { seq: last.seq, mt: last.mt, at: last.at } : null
+    })
+  }
+
+  OPS.pushWatchHits = function () {
+    var st = globalThis.__fl_push_watch
+    return JSON.stringify((st && st.hits) || [])
+  }
+
+  /* 列会话里的语音消息（duration 从长到短），用于挑长语音做转写测试 */
+  OPS.listPtt = function (a) {
+   try {
+    var ms = svc('getMsgService')
+    var peer = String((a && a.id) || '')
+    var isGroup = String((a && a.type) || 'group') !== 'private'
+    var cnt = Number((a && a.count) || 50)
+    var contact = { chatType: isGroup ? 2 : 1, peerUid: peer, guildId: '' }
+    return new Promise(function (res, rej) {
+      var p = ms.getMsgsIncludeSelf(contact, '0', cnt, true)
+      if (!p || typeof p.then !== 'function') return rej(new Error('取消息失败'))
+      p.then(function (r) {
+        var arr = list(r && (r.msgList || r))
+        var out = []
+        for (var i = 0; i < arr.length; i++) {
+          var els = arr[i].elements || []
+          for (var j = 0; j < els.length; j++) {
+            var pt = els[j] && els[j].pttElement
+            if (!pt) continue
+            out.push({
+              msgId: String(arr[i].msgId),
+              seq: Number(arr[i].msgSeq) || 0,
+              time: Number(arr[i].msgTime) || 0,
+              duration: Number(pt.duration) || 0,
+              md5: String(pt.md5HexStr || ''),
+              senderUin: String(arr[i].senderUin || ''),
+              text: String(pt.text || '')
+            })
+          }
+        }
+        out.sort(function (x, y) { return y.duration - x.duration })
+        res(JSON.stringify({ total: out.length, top: out.slice(0, 8) }))
+      }, function (e) { rej(new Error(String((e && e.message) || e))) })
+    })
+   } catch (_e) { return 'ERR ' + String((_e && _e.stack) || _e).slice(0, 300) }
+  }
+
+  /* 拉一条消息的完整 pttElement（定位 duration 等字段） */
+  OPS.msgDetail = function (a) {
+   try {
+    var ms = svc('getMsgService')
+    var peer = String((a && a.id) || '')
+    var isGroup = String((a && a.type) || 'group') !== 'private'
+    var contact = { chatType: isGroup ? 2 : 1, peerUid: peer, guildId: '' }
+    var want = String((a && a.msgId) || '')
+    return new Promise(function (res, rej) {
+      var p = ms.getMsgsIncludeSelf(contact, '0', 60, true)
+      if (!p || typeof p.then !== 'function') return rej(new Error('取消息失败'))
+      p.then(function (r) {
+        var arr = list(r && (r.msgList || r))
+        for (var i = 0; i < arr.length; i++) {
+          if (String(arr[i].msgId) !== want) continue
+          var els = arr[i].elements || []
+          for (var j = 0; j < els.length; j++) {
+            if (els[j] && els[j].pttElement) return res(JSON.stringify(els[j].pttElement))
+          }
+          /* 非语音：把元素按段还原一遍，用于核对上报字段（图片/视频/表情等） */
+          var segs = els.map(function (el) {
+            if (!el) return null
+            if (el.picElement) return { type: 'image', data: { file: String(el.picElement.url || el.picElement.md5HexStr || '').slice(0, 60), md5: el.picElement.md5HexStr || '', size: el.picElement.fileSize, w: el.picElement.width, h: el.picElement.height } }
+            if (el.videoElement) return { type: 'video', data: { url: String(el.videoElement.url || '').slice(0, 60), path: el.videoElement.filePath || el.videoElement.sourcePath || '', name: el.videoElement.fileName || '', md5: el.videoElement.videoMd5 || '', uuid: el.videoElement.fileUuid || '', size: el.videoElement.fileSize, sec: el.videoElement.fileTime } }
+            if (el.textElement) return { type: 'text', data: { text: String(el.textElement.content || '').slice(0, 40) } }
+            if (el.faceElement) {
+              var fe = el.faceElement
+              var ftxt = String(fe.faceText || '')
+              if (/骰/.test(ftxt)) return { type: 'dice', data: {} }
+              if (/包剪锤|猜拳|石头|剪刀/.test(ftxt)) return { type: 'rps', data: {} }
+              return { type: 'face', data: { id: String(fe.faceIndex != null ? fe.faceIndex : '') }, face: { faceType: fe.faceType, faceIndex: fe.faceIndex, faceId: fe.faceId, faceText: fe.faceText, big: fe.bigFaceType } }
+            }
+            if (el.fileElement) return { type: 'file', data: { name: el.fileElement.fileName || '' } }
+            /* 卡片只看 toJson 会恒报 len=0：内核实际只填 bytesData（JSON/XML 原文都在这里） */
+            if (el.arkElement || el.lightAppElement) {
+              var ce = el.arkElement || el.lightAppElement
+              var cstr = typeof ce.bytesData === 'string' ? ce.bytesData : String(ce.toJson || '')
+              return { type: 'json', data: { len: cstr.length, data: cstr.slice(0, 200) } }
+            }
+            if (el.replyElement) {
+              var re = el.replyElement
+              return {
+                type: 'reply',
+                keys: Object.keys(re),
+                data: {
+                  id: String(re.replayMsgId || re.replyMsgId || ''),
+                  seq: String(re.replayMsgSeq || ''),
+                  senderUin: String(re.senderUin || ''),
+                  time: Number(re.replyMsgTime) || 0,
+                  /* 引用条上展示的原文预览：空就是「引用内容」或「已过期」 */
+                  text: String(re.sourceMsgText || '').slice(0, 60),
+                  previewElems: (re.sourceMsgTextElems || []).length
+                }
+              }
+            }
+            if (el.markdownElement) return { type: 'text', data: { text: String(el.markdownElement.content || '').slice(0, 30) } }
+            return { type: 'unknown', elementType: el.elementType, keys: Object.keys(el), innerKeys: Object.keys(el[Object.keys(el).find(function(k){return /Element$/.test(k)}) || ''] || {}) }
+          })
+          return res(JSON.stringify({ msgId: want, els: els.length, segments: segs }))
+        }
+        res(JSON.stringify({ msgId: want, note: 'not found' }))
+      }, function (e) { rej(new Error(String((e && e.message) || e))) })
+    })
+   } catch (_e) { return 'ERR ' + String((_e && _e.stack) || _e).slice(0, 200) }
+  }
+
+/* 原始 SSO 探针：验证 sendSsoCmdReqByContend 是否接受任意 cmd（Uint8Array 会被 coerce 成字符串，必须用 Buffer） */
+  OPS.ssoRaw = function (a) {
+    try {
+      var ms = needSession().getMsgService()
+      if (!ms || typeof ms.sendSsoCmdReqByContend !== 'function') return 'ERR 缺少 sendSsoCmdReqByContend'
+      var cmd = String((a && a.cmd) || '')
+      if (!cmd) return 'ERR 缺少 cmd'
+      var hex = String((a && a.hex) || '')
+      var bytes = hex ? (hex.replace(/[^0-9a-fA-F]/g, '').match(/../g) || []).map(function (h) { return parseInt(h, 16) }) : []
+      var B = (typeof Buffer !== 'undefined') ? Buffer.from(bytes) : Uint8Array.from(bytes)
+      var kind = (typeof Buffer !== 'undefined') ? 'Buffer' : 'Uint8Array'
+      return Promise.resolve(ms.sendSsoCmdReqByContend(cmd, B)).then(function (r) {
+        var out = { kind: kind, cmd: cmd, len: bytes.length }
+        try {
+          out.rsp = r && (r.rspbuffer || r.rsp)
+          if (out.rsp && out.rsp.length) out.rspLen = out.rsp.length
+        } catch (e) {}
+        try { out.keys = r ? Object.keys(r) : null } catch (e) {}
+        return JSON.stringify(out)
+      }, function (e) {
+        return 'ERR ' + String((e && e.message) || e)
+      })
+    } catch (e) {
+      return 'ERR ' + String((e && e.stack) || e).slice(0, 300)
+    }
+  }
+
+/* API 网关转发：NodeMiscService.sendRequestToApiGateway(ForwardReq) */
+  OPS.apiGw = function (a) {
+    try {
+      var sess = needSession()
+      if (typeof sess.getNodeMiscService !== 'function') return 'ERR 无 getNodeMiscService'
+      var ms = sess.getNodeMiscService()
+      if (!ms || typeof ms.sendRequestToApiGateway !== 'function') return 'ERR 无 sendRequestToApiGateway'
+      var service = String((a && a.service) || '')
+      var method = String((a && a.method) || '')
+      var hex = String((a && a.hex) || '')
+      var bytes = hex ? (hex.replace(/[^0-9a-fA-F]/g, '').match(/../g) || []).map(function (h) { return parseInt(h, 16) }) : []
+      var B = (typeof Buffer !== 'undefined') ? Buffer.from(bytes) : Uint8Array.from(bytes)
+      var req = {
+        serviceName: service, service_name: service, service: service,
+        method_name: method, methodName: method, method: method,
+        buffer: B, data: B, payload: B, reqBuffer: B, req_buffer: B
+      }
+      var out = { service: service, method: method, len: bytes.length, reqKeys: Object.keys(req) }
+      return new Promise(function (resolve) {
+        var settled = false
+        function fin (v) {
+          if (settled) return
+          settled = true
+          resolve(JSON.stringify(Object.assign(out, v)))
+        }
+        setTimeout(function () { fin({ timedOut: true }) }, 15000)
+        try {
+          var r = ms.sendRequestToApiGateway(req)
+          if (r && typeof r.then === 'function') {
+            r.then(function (x) { fin({ ok: true, rsp: x ? Object.keys(x) : null, raw: String(x && (x.rspbuffer || x.buffer || '')).slice(0, 100) }) },
+                   function (e) { fin({ ok: false, err: String((e && e.message) || e) }) })
+          } else {
+            fin({ ok: true, sync: typeof r })
+          }
+        } catch (e) {
+          fin({ ok: false, throw: String((e && e.stack) || e).slice(0, 300) })
+        }
+      })
+    } catch (e) {
+      return 'ERR ' + String((e && e.stack) || e).slice(0, 300)
+    }
   }
 
   /* 登记进实验台功能表 */
