@@ -94,7 +94,7 @@ Node 面板    ← 业务与展示：op → kernel.call → {cmd:'op'} → 命�
 | 平台 | 包名 | 状态 |
 |---|---|---|
 | Windows 10 / 11 x64 | `FrishLuna-<版本>-windows-x64.zip` | 主力平台，功能完整 |
-| Linux x86_64 | `FrishLuna-<版本>-linux-x64.zip` | 可运行，**尚未在真实 Linux 版 QQ 上验收**，见 [docs/linux.md](docs/linux.md) |
+| Linux x86_64 | `FrishLuna-<版本>-linux-x64.zip` | 已在真实 Linux 版 QQ 上跑通基础链路（注入/收发/语音），见 [docs/linux.md](docs/linux.md) |
 | macOS（Intel / Apple Silicon） | `FrishLuna-<版本>-macos-arm64.zip` / `-macos-x64.zip` | 走 CDP 注入，**尚未在真机验收**，见 [docs/macos.md](docs/macos.md) |
 
 ### Windows
@@ -143,7 +143,8 @@ chmod +x app/start.command
 ```
 
 之后在面板点「启动 QQ」即可（面板会带 `--inspect` 起 QQ 再经 CDP 注入）。
-不想开面板时双击 `injector/macos/launch.command`。macOS 没有原生载荷文件，
+不想开面板时双击 `injector/macos/launch.command`。macOS 走 CDP 注入，没有原生载荷文件；
+需要二进制无损通道（OIDB 裸 Buffer / 推送 hook）时可在 Mac 上执行 `bash payload/native/build_macos.sh` 编译可选原生模块。
 Intel 与 Apple Silicon 用同一个包结构；细节与已知限制见 [docs/macos.md](docs/macos.md)。
 
 ### Docker（推荐服务器部署）

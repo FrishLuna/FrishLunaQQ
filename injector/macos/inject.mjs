@@ -66,6 +66,7 @@ export function buildBootstrap (dir, force) {
   }
   if (!req) return 'no-require: 主进程没有暴露 require（DevTools 控制台里能 require 时才可用）'
 
+  try { globalThis.__fl_require = req } catch (e) {}
   var fs = req('fs'), net = req('net'), os = req('os'), path = req('path')
   var pid = process.pid
   var rt = process.env.FL_RUNTIME_DIR

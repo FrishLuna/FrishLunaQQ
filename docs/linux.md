@@ -4,8 +4,8 @@
 进程内载荷从 `payload.dll` 换成 `payload/libfrishluna-payload.so`。
 上层（OneBot 动作、面板界面、配置格式）与 Windows 完全一致。
 
-> **当前状态：可运行，但尚未在真实 Linux 版 QQ 上做过端到端验收。**
-> 已验证的部分见文末「验证记录」，请以那几条为准，别把「能启动」当成「已经稳了」。
+> **当前状态：已在真实 Linux 版 QQ（3.2.32）上跑通端到端基础链路。**
+> 已验证的部分见文末「验证记录」，未列到的功能仍以 Windows 侧经验为准。
 
 ## 1. 环境要求
 
@@ -157,5 +157,13 @@ ${FL_RUNTIME_DIR}/frishluna-<pid>.cmd.sock   # 下行命令
   `devEval 2+3` 经面板 → socket → 载荷 → JS 往返 **268 ms 返回 5**
 - **事件不丢**：客户端晚连时，启动期事件（`listen-ok` / `hook-installed`）仍会补发
 
-**尚未验证**：真实 Linux 版 QQ 客户端上的收发消息、媒体上传、群操作。
+**真实 Linux 版 QQ（3.2.32-52194，Debian 12 / glibc 2.36 / Node 22）已验证**：
+
+- 面板启动、脚本内注入（`injector/linux/inject.py`）、账号连接与 OneBot 通道
+- 发送文本消息；向测试群发送语音（`send_record`：silk 直发 / mp3 自动转 silk 均成功）
+- `get_record` 下载（silk / base64 / `format=wav` / `format=mp3`）
+- 原生模块 `frishluna-pkt-linux.node`：`initHook` 挂载后 SSO/语音发送正常；
+  `initPushHook` / `takePush` / `takePushPost` / `readMem` 经独立单元测试与容器内加载验证
+
+**尚未验证**：群管理、文件/视频上传、群相册/空间等依赖更细内核对象的功能；
 这些依赖 QQ 内部对象，Windows 侧的经验只能参考，不能直接照搬结论。

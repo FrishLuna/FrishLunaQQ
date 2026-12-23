@@ -211,14 +211,18 @@
 
   function takeRaw () {
     var hm = globalThis.__fl_napi2native
-    if (!hm && typeof process !== 'undefined' && process.mainModule) {
+    if (!hm && typeof process !== 'undefined') {
       try {
-        var p = nodeReq('path')
+        var p = nodeReq('path'), fs2 = nodeReq('fs')
         var dir = typeof __fl_dir === 'string' ? __fl_dir : ''
-        /* 与 ops.nativeHookMod 保持一致的平台命名；macOS 没有该模块，catch 后返回 null */
         var fn = process.platform === 'linux' ? 'frishluna-pkt-linux.node'
           : (process.platform === 'darwin' ? 'frishluna-pkt-macos.node' : 'frishluna-pkt.node')
-        if (p && dir) hm = process.mainModule.require(p.resolve(dir + 'native/' + fn))
+        var file = (p && dir) ? p.resolve(dir + 'native/' + fn) : ''
+        if (file && fs2 && fs2.existsSync(file)) {
+          var rq = (typeof require === 'function' && require) || globalThis.require || (typeof globalThis.__fl_require === 'function' ? globalThis.__fl_require : null)
+          if (!rq && process.mainModule && typeof process.mainModule.require === 'function') rq = process.mainModule.require.bind(process.mainModule)
+          if (rq) { hm = rq(file); globalThis.__fl_napi2native = hm }
+        }
       } catch (e) {}
     }
     if (!hm || typeof hm.takeRsp !== 'function') return null

@@ -1238,7 +1238,7 @@
     /* Linux（wrapper.node 是 3.2.32 内置同一份，RVA 按虚拟地址核对过：send 序言
        push r15/r14/rbx、recv 序言 push rbp）。Linux 版 initHook 只用前两参，
        resize 走 _Znwm 自分配，第三参留空。
-       macOS 暂无条目：本项目的 macOS 走 CDP 注入，没有编译 pkt 模块，也就没有
+       macOS 暂无内置条目（pkt_macos.node 可挂，版本偏移用 FL_WRAPPER_OFFSETS 提供）；没有
        可用的 RVA。缺条目时 ensureNativeHook 直接返回「当前 QQ 版本暂不支持」，
        二进制 OIDB（私聊传文件、OIDB 裸 Buffer）会退回 JS 转换器那条有损路径。 */
     'linux-3.2.32-52194': { send: '6C45D20', recv: '393D700', resize: '' }
@@ -1267,6 +1267,7 @@
 
   function nodeReq (m) {
     try { if (typeof require === 'function') return require(m) } catch (e) {}
+    try { if (typeof globalThis.__fl_require === 'function') return globalThis.__fl_require(m) } catch (e) {}
     try { if (typeof globalThis.require === 'function') return globalThis.require(m) } catch (e) {}
     try {
       /* 自检环境（vm 沙箱）里没有 process，裸引用会 ReferenceError */
@@ -1308,6 +1309,10 @@
     st = globalThis.__fl_native_hook_state = { ok: false, msg: '' }
     var key = qqVerKey()
     var off = key && WRAPPER_OFFSETS[key]
+    /* 未内置的版本（如 macOS）可用环境变量补：FL_WRAPPER_OFFSETS={"darwin-6.9.1":{"send":"...","recv":"..."}} */
+    if (!off && key && typeof process !== 'undefined' && process.env && process.env.FL_WRAPPER_OFFSETS) {
+      try { var ovo = JSON.parse(String(process.env.FL_WRAPPER_OFFSETS)); off = ovo && ovo[key] } catch (e) {}
+    }
     if (!off) { st.msg = '当前 QQ 版本暂不支持（' + (key || '') + '）'; return false }
     var m = nativeHookMod()
     if (!m || typeof m.initHook !== 'function') { st.msg = '底层网络扩展模块加载失败'; return false }

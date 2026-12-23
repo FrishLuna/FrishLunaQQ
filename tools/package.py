@@ -40,6 +40,12 @@ EXTRAS = {
     'macos-arm64': [],
 }
 
+# 可选编译产物：存在就进包，不存在不挡打包（macOS 原生 pkt 模块按需构建）
+EXTRAS_OPTIONAL = {
+    'macos-x64': ['payload/native/frishluna-pkt-macos.node'],
+    'macos-arm64': ['payload/native/frishluna-pkt-macos.node'],
+}
+
 # 源码里有、但发布包里不要的（开发辅助，用户用不上）
 # 平台专属的启动器/注入器：别把别的平台的塞进来
 _SKIP_WIN_LAUNCHERS = [
@@ -84,6 +90,7 @@ EXEC_ALWAYS = {
     'injector/linux/inject.py',
     'injector/macos/launch.command',
     'payload/native/build_linux.sh',
+    'payload/native/build_macos.sh',
 }
 
 SKIP = [
@@ -138,6 +145,9 @@ def main():
             files.append(extra)
         else:
             missing.append(extra)
+    for extra in EXTRAS_OPTIONAL.get(a.platform, []):
+        if os.path.isfile(os.path.join(bin_dir, extra.replace('/', os.sep))):
+            files.append(extra)
     if missing:
         print('[!!] 缺少编译产物（在 %s 下找）：' % bin_dir)
         for m in missing:

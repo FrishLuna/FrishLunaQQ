@@ -47,11 +47,33 @@ QQ 主进程（--inspect=9239）
 
 面板照旧连这两个 socket，帧格式与 Linux 版一致（4 字节小端长度 + JSON）。
 
+## 可选原生模块（pkt_macos.node）
+
+macOS 默认走 CDP 注入，没有原生载荷也能跑；缺少的是「二进制无损通道」。
+需要发 OIDB 裸 Buffer / 推送 hook / 读内存时，在 Mac 上自行构建一次：
+
+```bash
+bash payload/native/build_macos.sh   # 需要 Xcode Command Line Tools，产出 payload/native/frishluna-pkt-macos.node
+```
+
+产物同时包含 `arm64` 与 `x86_64` 两个切片。模块接口与 Linux 版一致
+（`initHook` / `initPushHook` / `takePush` / `takePushPost` / `readMem` 等），
+核心发送/接收偏移按版本写死在 `payload/ops.js` 的 `WRAPPER_OFFSETS`（macOS 暂无内置版本）。
+临时调试可用环境变量补偏移后重启 QQ：
+
+```bash
+export FL_WRAPPER_OFFSETS='{"darwin-6.29.0":{"send":"<hex>","recv":"<hex>"}}'
+```
+
+没配偏移时发送链路会退回 JS 转换器（有损路径），与未装模块时行为一致；
+`pushHook(rva)` / `readMem(addr,len)` 这类自己传地址的调接口不受影响。
+
 ## 已知限制
 
 | 项 | 说明 |
 |---|---|
-| 二进制 OIDB | macOS 没有原生 pkt 模块，`sendSsoCmdReq` 的 Buffer 直传不可用。私聊传文件、部分 OIDB 裸 Buffer 调用会退回有损路径或失败；文本消息、群操作、公告、合并转发等不受影响 |
+| 二进制 OIDB | 未构建原生模块或未提供 macOS 版本偏移时，`sendSsoCmdReq` 的 Buffer 直传不可用，私聊传文件、部分 OIDB 裸 Buffer 调用会失败；配上模块 + 偏移后与 Linux 等价。文本消息、群操作、公告、合并转发等不受影响 |
+| 原生模块验证 | `pkt_macos.c` 按 x86_64 / arm64 双架构实现，尚未在真机上验证；首次构建后建议先在测试群发一张图片确认零报错 |
 | 注入时机 | 必须先带 `--inspect` 启动。QQ 自己双击起的进程注入不了 |
 | 调试端口 | 默认 9239，被占用时用 `FL_CDP_PORT` 换一个（面板与脚本读同一个变量） |
 
