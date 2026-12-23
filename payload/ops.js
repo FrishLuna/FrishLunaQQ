@@ -45,6 +45,9 @@
     { group: 'msg', name: 'pushTakePost', desc: '读返回后内存' },
     { group: 'msg', name: 'readMem', desc: '读内存' },
     { group: 'msg', name: 'pttTrig', desc: '触发语音转写' },
+    { group: 'msg', name: 'pttRun', desc: '内核语音转文字' },
+    { group: 'msg', name: 'pttCheck', desc: '转文字后回查' },
+    { group: 'group', name: 'groupMembersOidb', desc: '群成员列表（OIDB）' },
     { group: 'msg', name: 'nativeCheck', desc: '底层模块状态' },
     { group: 'msg', name: 'pushWatch', desc: '0x210 自动捕获' },
     { group: 'msg', name: 'pushWatchStop', desc: '停止捕获' },
@@ -2933,8 +2936,9 @@
     if (globalThis.__fl_push_watch && globalThis.__fl_push_watch.timer) {
       return '已运行（last=' + globalThis.__fl_push_watch.last + ' scanned=' + globalThis.__fl_push_watch.scanned + ' hits=' + globalThis.__fl_push_watch.hits.length + '）'
     }
-    /* 启动时自动挂 hook（幂等，重复调用安全） */
-    if (typeof hm.initPushHook === 'function') {
+    /* 启动时自动挂 hook（幂等，重复调用安全）。RVA 表只对 Windows 版本有效，
+       其它平台要先用 pushHook 按本机版本 RVA 手动挂 */
+    if (typeof hm.initPushHook === 'function' && typeof process !== 'undefined' && process.platform === 'win32') {
       var rvas = ['2688dbc', '3ffad38', '3092520', '189f6bc', '3bed702']
       for (var ri = 0; ri < rvas.length; ri++) {
         try { hm.initPushHook(rvas[ri]) } catch (e0) {}
