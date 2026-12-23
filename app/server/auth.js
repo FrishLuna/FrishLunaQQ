@@ -208,6 +208,7 @@ export function login (token) {
  */
 export function setup (ticket, token) {
   const tk = String(ticket || '').trim()
+  if (!store.isFirstRun()) return { ok: false, msg: '首次设置已完成，请使用当前令牌登录' }
   if (!ticketOk(tk)) return { ok: false, msg: '设置票据已过期，请重新用初始令牌登录' }
 
   let t = String(token || '').trim()
@@ -224,8 +225,8 @@ export function setup (ticket, token) {
     return { ok: false, msg: '新令牌不能和初始令牌一样，换一个' }
   }
 
-  tickets.delete(tk)
   store.saveToken(t, { firstRun: false })
+  tickets.clear()
   issued.add(t)
   return { ok: true, token: t, strength: st }
 }

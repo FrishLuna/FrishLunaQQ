@@ -776,7 +776,11 @@ const MIME = {
 }
 
 function serveStatic (req, res, urlPath) {
-  let rel = decodeURIComponent(urlPath.split('?')[0])
+  let rel
+  try { rel = decodeURIComponent(urlPath.split('?')[0]) } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+    return res.end('invalid URL encoding')
+  }
   if (rel === '/' || rel === '') rel = '/index.html'
   /* 首次运行还没设置令牌：面板页一律先送回登录页，走完设置再进来 */
   if (rel === '/index.html' && auth.isBootstrap()) {
@@ -784,7 +788,7 @@ function serveStatic (req, res, urlPath) {
     return res.end()
   }
   const abs = path.join(WEB_DIR, rel)
-  if (!abs.startsWith(WEB_DIR)) { res.writeHead(403); return res.end('forbidden') }
+  if (path.relative(WEB_DIR, abs).split(path.sep).includes('..') || path.isAbsolute(path.relative(WEB_DIR, abs))) { res.writeHead(403); return res.end('forbidden') }
   fs.readFile(abs, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('not found') }
     res.writeHead(200, {
@@ -1100,10 +1104,11 @@ function createServer () {
         peer: q.get('peer') || '',
         chatType: Number(q.get('chat_type')) || 0,
         q: q.get('q') || '',
-        before: Number(q.get('before')) || 0
+        before: Number(q.get('before')) || 0,
+        beforeId: Number(q.get('before_id')) || 0
       }
       const list = store.queryMessages({ ...sel, limit: Number(q.get('limit')) || 50 })
-      const total = typeof store.countMessages === 'function' ? store.countMessages(sel) : list.length
+      const total = typeof store.countMessages === 'function' ? store.countMessages({ ...sel, before: 0, beforeId: 0 }) : list.length
       return json(res, 200, { ok: true, count: list.length, total, list })
     }
     if (p === '/api/messages/peers' && method === 'GET') {
@@ -1121,7 +1126,8 @@ function createServer () {
         kinds,
         account: q.get('account') || '',
         limit: Number(q.get('limit')) || 100,
-        before: Number(q.get('before')) || 0
+        before: Number(q.get('before')) || 0,
+        beforeId: Number(q.get('before_id')) || 0
       })
       const types = typeof store.eventTypes === 'function' ? store.eventTypes() : []
       return json(res, 200, { ok: true, count: list.length, list, types })
@@ -1327,6 +1333,7 @@ function createServer () {
           }
         }
         const next = save(patch)
+        if ('blockedGroups' in patch) kernel.setBlockedGroups(next.blockedGroups)
         bus.ok('config', '配置已保存')
         /* 协议端相关改动热应用，外部客户端（AstrBot 等）不用等面板重启。
            注意：热更新失败时配置确实已落盘，所以要报 ok:true + warn，不能假装没发生。 */
@@ -1360,6 +1367,9 @@ function createServer () {
 
     if (p === '/api/plugins' && method === 'GET') {
       return json(res, 200, { ok: true, plugins: plugins.list() })
+    }
+    if (p === '/api/plugins/webui' && method === 'GET') {
+      return json(res, 200, { ok: true, plugins: plugins.webuiAssets() })
     }
     if (p === '/api/plugins/rescan' && method === 'POST') {
       await readBody(req)

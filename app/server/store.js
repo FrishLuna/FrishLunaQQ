@@ -1,3 +1,16 @@
+/*
+ * FrishLuna / app / server / store.js
+ *
+ * 持久化：Node 22 内置的 node:sqlite（同步 API，无需编译原生模块）。
+ * 存四类东西：
+ *   uidmap   QQ 号 ↔ 内核 uid      （重启后不用再全量扒好友列表）
+ *   msgids   OneBot message_id ↔ 内核 msgId + 所属会话（重启后撤回/回复还能用）
+ *   messages 入站消息（面板可查历史，不依赖 QQ 本地库）
+ *   events   事件流水（排障用，按天/条数裁剪）
+ *
+ * 硬约束：sqlite 不可用（老 Node / 实验特性被禁）时全部降级为 no-op，
+ * 面板照常跑，只是不落盘 —— 绝不因为「存不了」把发送链路带崩。
+ */
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -78,6 +91,8 @@ export function status () {
   }
 }
 
+/* ---------------- uidmap ---------------- */
+
 export function putUid (qq, uid) {
   if (!load()) return false
   try {
@@ -91,6 +106,8 @@ export function allUids () {
   if (!load()) return []
   try { return db.prepare('SELECT qq, uid FROM uidmap').all() } catch { return [] }
 }
+
+/* ---------------- msgids ---------------- */
 
 /** 记一条 message_id 映射；返回库里分配的自增 id（重启后也不复用） */
 export function putMsgId (kernelId, peer, chatType, account) {
@@ -125,6 +142,8 @@ export function findMsgIdMeta (kernelId) {
   } catch { return null }
 }
 
+/* ---------------- messages ---------------- */
+
 export function saveMessage (m) {
   if (!load()) return false
   try {
@@ -149,7 +168,7 @@ export function findMessageByKernelId (kernelId) {
 }
 
 /** 历史消息检索：可按账号 / 会话 / 类型 / 关键字 / 时间游标翻页 */
-export function queryMessages ({ account, peer, chatType, q, limit = 50, before = 0 } = {}) {
+export function queryMessages ({ account, peer, chatType, q, limit = 50, before = 0, beforeId = 0 } = {}) {
   if (!load()) return []
   try {
     const cond = []
@@ -157,23 +176,26 @@ export function queryMessages ({ account, peer, chatType, q, limit = 50, before 
     if (account) { cond.push('account = ?'); args.push(String(account)) }
     if (peer) { cond.push('peer = ?'); args.push(String(peer)) }
     if (chatType) { cond.push('chat_type = ?'); args.push(Number(chatType)) }
-    if (before) { cond.push('time < ?'); args.push(Number(before)) }
+    if (before && beforeId) {
+      cond.push('(time < ? OR (time = ? AND id < ?))')
+      args.push(Number(before), Number(before), Number(beforeId))
+    } else if (before) { cond.push('time < ?'); args.push(Number(before)) }
     const kw = String(q || '').trim()
     if (kw) {
-      cond.push('(text LIKE ? OR sender_nick LIKE ? OR peer LIKE ? OR sender_uin LIKE ?)')
-      const like = '%' + kw.replace(/[%_]/g, (c) => '\\' + c) + '%'
+      cond.push("(text LIKE ? ESCAPE '\\' OR sender_nick LIKE ? ESCAPE '\\' OR peer LIKE ? ESCAPE '\\' OR sender_uin LIKE ? ESCAPE '\\')")
+      const like = '%' + kw.replace(/[\\%_]/g, (c) => '\\' + c) + '%'
       args.push(like, like, like, like)
     }
     const where = cond.length ? 'WHERE ' + cond.join(' AND ') : ''
     args.push(Math.max(1, Math.min(500, Number(limit) || 50)))
-    return db.prepare(`SELECT message_id AS messageId, kernel_id AS kernelId, chat_type AS chatType, peer,
+    return db.prepare(`SELECT id AS rowId, account, message_id AS messageId, kernel_id AS kernelId, chat_type AS chatType, peer,
       sender_uin AS senderUin, sender_nick AS senderNick, time, text FROM messages ${where} ORDER BY time DESC, id DESC LIMIT ?`)
       .all(...args)
   } catch { return [] }
 }
 
 /** 同一套条件的总数（面板显示「共 N 条」用，不受 limit 影响） */
-export function countMessages ({ account, peer, chatType, q, before = 0 } = {}) {
+export function countMessages ({ account, peer, chatType, q, before = 0, beforeId = 0 } = {}) {
   if (!load()) return 0
   try {
     const cond = []
@@ -181,11 +203,14 @@ export function countMessages ({ account, peer, chatType, q, before = 0 } = {}) 
     if (account) { cond.push('account = ?'); args.push(String(account)) }
     if (peer) { cond.push('peer = ?'); args.push(String(peer)) }
     if (chatType) { cond.push('chat_type = ?'); args.push(Number(chatType)) }
-    if (before) { cond.push('time < ?'); args.push(Number(before)) }
+    if (before && beforeId) {
+      cond.push('(time < ? OR (time = ? AND id < ?))')
+      args.push(Number(before), Number(before), Number(beforeId))
+    } else if (before) { cond.push('time < ?'); args.push(Number(before)) }
     const kw = String(q || '').trim()
     if (kw) {
-      cond.push('(text LIKE ? OR sender_nick LIKE ? OR peer LIKE ? OR sender_uin LIKE ?)')
-      const like = '%' + kw.replace(/[%_]/g, (c) => '\\' + c) + '%'
+      cond.push("(text LIKE ? ESCAPE '\\' OR sender_nick LIKE ? ESCAPE '\\' OR peer LIKE ? ESCAPE '\\' OR sender_uin LIKE ? ESCAPE '\\')")
+      const like = '%' + kw.replace(/[\\%_]/g, (c) => '\\' + c) + '%'
       args.push(like, like, like, like)
     }
     const where = cond.length ? 'WHERE ' + cond.join(' AND ') : ''
@@ -197,13 +222,15 @@ export function countMessages ({ account, peer, chatType, q, before = 0 } = {}) 
 export function recentPeers (limit = 30) {
   if (!load()) return []
   try {
-    return db.prepare(`SELECT m.peer, m.chat_type AS chatType, m.text, m.time, m.sender_nick AS senderNick,
-        (SELECT COUNT(*) FROM messages x WHERE x.peer = m.peer AND x.chat_type = m.chat_type) AS n
+    return db.prepare(`SELECT m.account, m.peer, m.chat_type AS chatType, m.text, m.time, m.sender_nick AS senderNick,
+        (SELECT COUNT(*) FROM messages x WHERE x.account = m.account AND x.peer = m.peer AND x.chat_type = m.chat_type) AS n
       FROM messages m
-      WHERE m.id = (SELECT id FROM messages y WHERE y.peer = m.peer AND y.chat_type = m.chat_type ORDER BY y.time DESC, y.id DESC LIMIT 1)
+      WHERE m.id = (SELECT id FROM messages y WHERE y.account = m.account AND y.peer = m.peer AND y.chat_type = m.chat_type ORDER BY y.time DESC, y.id DESC LIMIT 1)
       ORDER BY m.time DESC LIMIT ?`).all(Math.max(1, Math.min(200, Number(limit) || 30)))
   } catch { return [] }
 }
+
+/* ---------------- events ---------------- */
 
 export function saveEvent (account, type, payload) {
   if (!load()) return false
@@ -217,7 +244,7 @@ export function saveEvent (account, type, payload) {
 
 /** 事件流水查询（面板「事件」页 / 排障用）
  *  kinds：按前缀多选（如 ['notice','request','sysmsg']），传了就只看这几类 */
-export function queryEvents ({ type, kinds, account, limit = 100, before = 0 } = {}) {
+export function queryEvents ({ type, kinds, account, limit = 100, before = 0, beforeId = 0 } = {}) {
   if (!load()) return []
   try {
     const cond = []
@@ -228,7 +255,10 @@ export function queryEvents ({ type, kinds, account, limit = 100, before = 0 } =
       kinds.forEach((k) => args.push(String(k)))
     }
     if (account) { cond.push('account = ?'); args.push(String(account)) }
-    if (before) { cond.push('at < ?'); args.push(Number(before)) }
+    if (before && beforeId) {
+      cond.push('(at < ? OR (at = ? AND id < ?))')
+      args.push(Number(before), Number(before), Number(beforeId))
+    } else if (before) { cond.push('at < ?'); args.push(Number(before)) }
     const where = cond.length ? 'WHERE ' + cond.join(' AND ') : ''
     args.push(Math.max(1, Math.min(500, Number(limit) || 100)))
     return db.prepare(`SELECT id, account, type, at, payload FROM events ${where} ORDER BY at DESC, id DESC LIMIT ?`).all(...args)
@@ -242,6 +272,8 @@ export function eventTypes () {
     return db.prepare(`SELECT type, COUNT(*) AS n, MAX(at) AS last FROM events GROUP BY type ORDER BY last DESC LIMIT 100`).all()
   } catch { return [] }
 }
+
+/* ---------------- 裁剪 ---------------- */
 
 /** 保最近 30 天 + 各表留足上限，避免库无限长 */
 export function prune ({ days = 30, keepMessages = 50000, keepEvents = 20000, keepMsgIds = 20000 } = {}) {

@@ -398,6 +398,27 @@
           emit({ evt: 'inbound-shape', field: eo.field, keys: IB.shape.keys })
         }
 
+    /* 语音元信息缓存：转文字/取直链要 duration/format/uuid，历史消息的 elements 被截断拿不全 */
+    try {
+      var _pt = globalThis.__fl_pttmeta = globalThis.__fl_pttmeta || {}
+      eo.els.forEach(function (el) {
+        var p = el && el.pttElement
+        if (!p) return
+        _pt[String(mid)] = {
+          msgId: String(mid),
+          duration: Number(p.duration) || 0,
+          format: Number(p.formatType) || Number(p.voiceFormat) || 0,
+          uuid: String(p.fileUuid || ''),
+          md5: String(p.md5HexStr || ''),
+          fileId: String(p.fileId || ''),
+          fileName: String(p.fileName || ''),
+          fileSize: Number(p.fileSize) || 0,
+          url: String(p.url || ''),
+          keys: Object.keys(p)
+        }
+      })
+    } catch (e) {}
+
     var parts = []
     var rawTypes = []
     var segs = []

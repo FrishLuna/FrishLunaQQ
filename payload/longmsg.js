@@ -747,6 +747,8 @@
           if (sg.type === 'image') { preview = '[图片]'; break }
           if (sg.type === 'face') { preview = '[表情]'; break }
         }
+        /* 节点只给了 text 时没有 segments，摘要照样要把消息内容带出来 */
+        if (!preview && nodes[i].text) preview = String(nodes[i].text).slice(0, 30)
         news.push({ text: (nm || String(nodes[i].uin || 'QQ用户')) + (preview ? ': ' + preview : '') })
       }
     }
@@ -877,6 +879,9 @@
       : [{ json: ark }]
     var els = items.map(function (it) {
       if (it && it.json != null) return { elementType: 10, arkElement: { bytesData: String(it.json) } }
+      /* xml 卡片走同一条卡片元素：内核只认 arkElement，纯 XML 元素会被判非法（result=5），
+         而把 XML 原串塞进 arkElement 服务端照收，接收端按 XML 模板渲染 */
+      if (it && it.xml != null) return { elementType: 10, arkElement: { bytesData: String(it.xml) } }
       return { elementType: 1, textElement: { content: String(it && it.text || '') } }
     })
     /* 回执匹配基线：QQ 会重新序列化 ark JSON（键序会变），字符串包含匹配不可靠，

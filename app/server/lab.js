@@ -560,6 +560,170 @@ function normRecent (c) {
 
 /* 开发期只读探测：枚举内核服务方法名。只列名字不调用，没有面板入口，
    只有 /api/lab/invoke 能调 —— 找原生 API 时用，找完这功能就不再公开。 */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export async function pttMeta ({ msgId } = {}) {
+  const t0 = Date.now()
+  try {
+    const r = await kernel.call('pttMeta', { msgId })
+    return { ok: true, op: 'pttMeta', human: '语音元信息', data: r.ret, ms: Date.now() - t0 }
+  } catch (e) { return { ok: false, op: 'pttMeta', human: '语音元信息', msg: String(e.message || e), ms: Date.now() - t0 } }
+}
+
+export async function groupMembersOidb ({ id } = {}) {
+  const t0 = Date.now()
+  try {
+    const r = await kernel.call('groupMembersOidb', { id }, 60000)
+    const rows = typeof r.ret === 'string' ? JSON.parse(r.ret) : (r.ret || [])
+    return { ok: true, op: 'groupMembersOidb', human: '群成员列表（OIDB）', data: rows, count: rows.length, ms: Date.now() - t0 }
+  } catch (e) { return { ok: false, op: 'groupMembersOidb', human: '群成员列表（OIDB）', msg: String(e.message || e), ms: Date.now() - t0 } }
+}
+
+export async function pttRun ({ type, id, pick } = {}) {
+  try {
+    const r = await kernel.call('pttRun', { type, id, pick }, 30000)
+    return { ok: !!r.ok, op: 'pttRun', human: '内核语音转文字', data: r.ret, err: r.err, retcode: r.retcode }
+  } catch (e) { return { ok: false, op: 'pttRun', human: '内核语音转文字', msg: String(e.message || e) } }
+}
+
+export async function pttCheck ({ type, id, msgId } = {}) {
+  try {
+    const r = await kernel.call('pttCheck', { type, id, msgId }, 20000)
+    return { ok: !!r.ok, op: 'pttCheck', human: '转文字后回查', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'pttCheck', human: '转文字后回查', msg: String(e.message || e) } }
+}
+
+export async function onlineDevices () {
+  try {
+    const r = await kernel.call('onlineDevices', {}, 15000)
+    return { ok: !!r.ok, op: 'onlineDevices', human: '在线设备', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'onlineDevices', human: '在线设备', msg: String(e.message || e) } }
+}
+
+export async function pushHook ({ rva } = {}) {
+  try {
+    const r = await kernel.call('pushHook', { rva }, 20000)
+    return { ok: !!r.ok, op: 'pushHook', human: '推送函数 hook', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'pushHook', human: '推送函数 hook', msg: String(e.message || e) } }
+}
+
+export async function pushTakePost () {
+  try {
+    const r = await kernel.call('pushTakePost', {}, 20000)
+    return { ok: !!r.ok, op: 'pushTakePost', human: '读返回后内存', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'pushTakePost', human: '读返回后内存', msg: String(e.message || e) } }
+}
+
+export async function pushTake () {
+  try {
+    const r = await kernel.call('pushTake', {}, 10000)
+    return { ok: !!r.ok, op: 'pushTake', human: '推送参数', data: r.ret }
+  } catch (e) { return { ok: false, op: 'pushTake', human: '推送参数', msg: String(e.message || e) } }
+}
+
+export async function readMem ({ addr, len } = {}) {
+  try {
+    const r = await kernel.call('readMem', { addr, len }, 15000)
+    return { ok: !!r.ok, op: 'readMem', human: '读内存', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'readMem', human: '读内存', msg: String(e.message || e) } }
+}
+
+export async function pttTrig ({ type, id, msgId } = {}) {
+  try {
+    const r = await kernel.call('pttTrig', { type, id, msgId }, 40000)
+    return { ok: !!r.ok, op: 'pttTrig', human: '触发语音转写', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'pttTrig', human: '触发语音转写', msg: String(e.message || e) } }
+}
+
+export async function nativeCheck () {
+  try {
+    const r = await kernel.call('nativeCheck', {}, 10000)
+    return { ok: !!r.ok, op: 'nativeCheck', human: '底层模块状态', data: r.ret }
+  } catch (e) { return { ok: false, op: 'nativeCheck', human: '底层模块状态', msg: String(e.message || e) } }
+}
+
+export async function pushWatch () {
+  try {
+    const r = await kernel.call('pushWatch', {}, 15000)
+    return { ok: !!r.ok, op: 'pushWatch', human: '启动 0x210 捕获', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'pushWatch', human: '启动 0x210 捕获', msg: String(e.message || e) } }
+}
+
+export async function pushWatchStop () {
+  try {
+    const r = await kernel.call('pushWatchStop', {}, 10000)
+    return { ok: !!r.ok, op: 'pushWatchStop', human: '停止捕获', data: r.ret }
+  } catch (e) { return { ok: false, op: 'pushWatchStop', human: '停止捕获', msg: String(e.message || e) } }
+}
+
+export async function pushWatchStat () {
+  try {
+    const r = await kernel.call('pushWatchStat', {}, 10000)
+    return { ok: !!r.ok, op: 'pushWatchStat', human: '捕获状态', data: r.ret }
+  } catch (e) { return { ok: false, op: 'pushWatchStat', human: '捕获状态', msg: String(e.message || e) } }
+}
+
+export async function pushWatchHits () {
+  try {
+    const r = await kernel.call('pushWatchHits', {}, 10000)
+    return { ok: !!r.ok, op: 'pushWatchHits', human: '捕获结果', data: r.ret }
+  } catch (e) { return { ok: false, op: 'pushWatchHits', human: '捕获结果', msg: String(e.message || e) } }
+}
+
+export async function listPtt ({ type, id, count } = {}) {
+  try {
+    const r = await kernel.call('listPtt', { type, id, count }, 20000)
+    return { ok: !!r.ok, op: 'listPtt', human: '列语音', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'listPtt', human: '列语音', msg: String(e.message || e) } }
+}
+
+export async function msgDetail ({ type, id, msgId } = {}) {
+  try {
+    const r = await kernel.call('msgDetail', { type, id, msgId }, 20000)
+    return { ok: !!r.ok, op: 'msgDetail', human: '消息详情', data: r.ret, err: r.err }
+  } catch (e) { return { ok: false, op: 'msgDetail', human: '消息详情', msg: String(e.message || e) } }
+}
+
+export async function rmUpload ({ filePath, fileName, peerUid, bizType, fileSize } = {}) {
+  const p = String(filePath || '')
+  if (!p) return { ok: false, msg: '缺少 filePath' }
+  let fs, crypto
+  try { fs = await import('node:fs'); crypto = await import('node:crypto') } catch (e) { return { ok: false, msg: '模块加载失败' } }
+  let buf
+  try { buf = fs.readFileSync(p) } catch (e) { return { ok: false, msg: '读不到文件：' + p } }
+  const md5 = crypto.createHash('md5').update(buf).digest('hex')
+  const name = String(fileName || p.split(/[\\/]/).pop() || 'file')
+  const info = {
+    filePath: p,
+    fileName: name,
+    fileSize: Number(fileSize) || buf.length,
+    fileMd5: md5,
+    fileUuid: '',
+    fileBizType: Number(bizType) || 1,
+    bizType: Number(bizType) || 1,
+    peerUid: String(peerUid || ''),
+    thumbPath: ''
+  }
+  const r = await kernel.call('probe_call', { g: 'getRichMediaService', m: 'uploadRMFileWithoutMsg', args: [info] }, 60000)
+  return { ok: !!r.ok, msg: JSON.stringify(r).slice(0, 900), data: r, md5, size: buf.length }
+}
+
 export async function probe ({ g, re } = {}) {
   const gs = String(g || '').trim()
   if (!/^[A-Za-z_$][\w$]*$/.test(gs)) return { ok: false, msg: '服务 getter 名不合法' }
@@ -1062,7 +1226,7 @@ const OPS = {
   probe, devEval, probeCall, kernelListen, findUid, getMsgs, emojiLikesList,
   pttTrans,
   sendRecord,
-  profileCache, onebotActions, onebotCall
+  profileCache, pttMeta, groupMembersOidb, pttRun, pttCheck, onlineDevices, pushHook, pushTake, pushTakePost, readMem, pttTrig, rmUpload, nativeCheck, pushWatch, pushWatchStop, pushWatchStat, pushWatchHits, listPtt, msgDetail, ssoRaw, apiGw, onebotActions, onebotCall
 }
 
 /* 调试类 op：能在 QQ 进程内执行任意 JS / 调任意内核方法。只锁 op 名不够 ——
@@ -1107,6 +1271,26 @@ export async function onebotCall ({ action, params } = {}) {
     retcode: r && r.retcode,
     status: r && r.status,
     echo: r && r.echo
+  }
+}
+
+undefined
+undefined
+export async function ssoRaw ({ cmd, hex } = {}) {
+  try {
+    const r = await call('sso_raw', { cmd, body_hex: hex }, 20000)
+    return { ok: true, msg: '裸包已发送', data: r }
+  } catch (e) {
+    return { ok: false, msg: String((e && e.message) || e).slice(0, 400) }
+  }
+}
+
+export async function apiGw ({ service, method, hex } = {}) {
+  try {
+    const r = await call('apiGw', { service, method, hex }, 20000)
+    return { ok: true, msg: '网关返回', data: r }
+  } catch (e) {
+    return { ok: false, msg: String((e && e.message) || e).slice(0, 400) }
   }
 }
 

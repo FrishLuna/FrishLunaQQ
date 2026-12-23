@@ -158,6 +158,17 @@ function createContext (entry) {
     getPluginExports: (other) => {
       const e = registry.get(String(other))
       return e && e.loaded ? e.exports : null
+    },
+    webui: {
+      inject: (spec) => {
+        if (!spec) return
+        const clean = (v) => (Array.isArray(v) ? v : (v ? [v] : []))
+          .map((x) => String(x || '').replace(/^\/+/, ''))
+          .filter((x) => x && !x.split('/').includes('..'))
+        if (!entry.webui) entry.webui = { css: [], js: [] }
+        for (const rel of clean(spec.css)) if (!entry.webui.css.includes(rel)) entry.webui.css.push(rel)
+        for (const rel of clean(spec.js)) if (!entry.webui.js.includes(rel)) entry.webui.js.push(rel)
+      }
     }
   }
   ctx.NapCatConfig = {
@@ -203,6 +214,7 @@ async function loadEntry (entry, reason) {
   entry.pages = []
   entry.schema = []
   entry.listeners = {}
+  entry.webui = { css: [], js: [] }
   entry.ctx = createContext(entry)
   if (typeof mod.plugin_init === 'function') await mod.plugin_init(entry.ctx)
   entry.loaded = true
@@ -221,6 +233,7 @@ async function unloadEntry (entry) {
   entry.routes = []
   entry.pages = []
   entry.listeners = {}
+  entry.webui = { css: [], js: [] }
   entry.exports = null
 }
 
@@ -242,7 +255,7 @@ function discover () {
     seen.add(id)
     let entry = registry.get(id)
     if (!entry) {
-      entry = { id, dir, pkg, loaded: false, error: '', routes: [], pages: [], schema: [], listeners: {}, ctx: null, exports: null }
+      entry = { id, dir, pkg, loaded: false, error: '', routes: [], pages: [], schema: [], listeners: {}, webui: { css: [], js: [] }, ctx: null, exports: null }
       registry.set(id, entry)
     } else {
       entry.dir = dir
@@ -400,6 +413,20 @@ export async function savePluginConfig (id, patch) {
     }
   }
   return next
+}
+
+/* WebUI 注入资源：已启用插件声明的样式与脚本 */
+export function webuiAssets () {
+  const out = []
+  for (const entry of registry.values()) {
+    if (!entry.loaded || !isEnabled(entry.id)) continue
+    const w = entry.webui || {}
+    const toUrl = (rel) => `/plugin/${encodeURIComponent(entry.id)}/files/${rel.split('/').map(encodeURIComponent).join('/')}`
+    const css = (w.css || []).map(toUrl)
+    const js = (w.js || []).map(toUrl)
+    if (css.length || js.length) out.push({ id: entry.id, css, js })
+  }
+  return out
 }
 
 /* 扩展 API：/api/plugins/ext/<id>/<path> */

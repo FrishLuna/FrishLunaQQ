@@ -47,7 +47,11 @@
     'onRecvMsg', 'onRecvMsgSvrWithMsgArgs', 'onMsgInfoListUpdate', 'onMsgDelete',
     /* 其他 */
     'onFileAssistantChange', 'onCollectionChange', 'onRobotChange',
-    'onGroupAlbumChange', 'onGroupNoticeChange', 'onGroupTransferChange'
+    'onGroupAlbumChange', 'onGroupNoticeChange', 'onGroupTransferChange',
+    /* 语音转文字 */
+    'onSmartPttTranslateFinished', 'onSmartPttUpdateText',
+    /* 在线设备 */
+    'onOnlineDevListUpdated', 'onOnlineDeviceListUpdated'
   ]
 
   /* 归一化规则
@@ -381,6 +385,22 @@
         }
         emit({ evt: "online-dev", n: globalThis.__fl_online_dev.n })
       } catch (e2) {}
+    }
+
+    /* 内核语音转文字：onSmartPttTranslateFinished / onSmartPttUpdateText 的结果落缓存 */
+    if (/^onSmartPtt/i.test(name)) {
+      try {
+        var pbag = globalThis.__fl_ptt_res = globalThis.__fl_ptt_res || { items: [] }
+        var snap = []
+        for (var pi = 0; pi < args.length && pi < 5; pi++) {
+          var pv2 = args[pi]
+          try { snap.push(typeof pv2 === "object" ? JSON.parse(JSON.stringify(pv2)) : pv2) } catch (e2) { snap.push(String(pv2)) }
+        }
+        pbag.items.push({ evt: name, args: snap, at: t })
+        if (pbag.items.length > 30) pbag.items.shift()
+        pbag.last = { evt: name, args: snap, at: t }
+        emit({ evt: "ptt-trans", name: name, args: snap })
+      } catch (e3) {}
     }
 
     /* 系统消息（申请/通知）：裸 protobuf，解成树再送出 */

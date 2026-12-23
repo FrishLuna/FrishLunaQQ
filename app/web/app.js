@@ -1482,7 +1482,11 @@
       if (MSG.ct) qs.set('chat_type', String(MSG.ct))
       if (MSG.peer) qs.set('peer', MSG.peer)
       if (MSG.q) qs.set('q', MSG.q)
-      if (append && MSG.items.length) qs.set('before', String(MSG.items[MSG.items.length - 1].time))
+      if (append && MSG.items.length) {
+        const last = MSG.items[MSG.items.length - 1]
+        qs.set('before', String(last.time))
+        if (last.rowId != null) qs.set('before_id', String(last.rowId))
+      }
       const r = await getJSON('/api/messages?' + qs.toString())
       if (!r || !r.ok) {
         const box = $('#msg-list')
@@ -1491,8 +1495,8 @@
       }
       const list = Array.isArray(r.list) ? r.list : []
       if (append) {
-        const seen = new Set(MSG.items.map((m) => m.kernelId))
-        list.forEach((m) => { if (!seen.has(m.kernelId)) MSG.items.push(m) })
+        const seen = new Set(MSG.items.map((m) => (m.rowId != null ? 'r' + m.rowId : m.kernelId)))
+        list.forEach((m) => { const k = m.rowId != null ? 'r' + m.rowId : m.kernelId; if (!seen.has(k)) { seen.add(k); MSG.items.push(m) } })
         MSG.done = list.length < 80
       } else {
         MSG.items = list
@@ -2534,6 +2538,39 @@
     if (pluginState.tab === 'market') renderMarket()
   }
 
+  /* ---------------- 插件 WebUI 注入 ---------------- */
+  async function loadPluginWebui () {
+    try {
+      const res = await fetch('/api/plugins/webui', { headers: { 'x-fl-token': token() } })
+      const d = await res.json()
+      if (!d || !d.ok) return
+      for (const p of d.plugins || []) {
+        for (const href of p.css || []) {
+          await new Promise((resolve) => {
+            const l = document.createElement('link')
+            l.rel = 'stylesheet'
+            l.href = href
+            l.dataset.plugin = p.id
+            l.onload = resolve
+            l.onerror = resolve
+            document.head.appendChild(l)
+          })
+        }
+        for (const src of p.js || []) {
+          await new Promise((resolve) => {
+            const sc = document.createElement('script')
+            sc.src = src
+            sc.async = false
+            sc.dataset.plugin = p.id
+            sc.onload = resolve
+            sc.onerror = resolve
+            document.head.appendChild(sc)
+          })
+        }
+      }
+    } catch {}
+  }
+
   async function boot () {
     let auth = null
     try {
@@ -2546,6 +2583,7 @@
 
     initTheme()
     applyPrefs()
+    await loadPluginWebui()
     const params = new URLSearchParams(location.search)
     if (params.get('theme')) {
       document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark'
