@@ -17,7 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # 不跑 macos-latest：GitHub 的 macOS arm64 hosted runner 长期容量不足，
+        # job 常卡 15 分钟后以「not acquired by Runner」失败，跟代码无关。
+        # macOS 产物校验放在下面的 ubuntu 任务里（纯 node --check + 打包，跨平台）。
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -92,8 +95,10 @@ jobs:
         run: python tools/package.py --platform windows-x64 --version 0.0.0-ci --out-dir dist
 
   payload-macos:
-    name: 载荷校验与打包 (macos)
-    runs-on: macos-latest
+    name: 载荷校验与打包 (macos 产物)
+    # 这组步骤只是 node --check / bash -n / package.py，不依赖 macOS 环境；
+    # 放 ubuntu 上跑，避开 macOS runner 排队 15 分钟拿不到机器的问题。
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
