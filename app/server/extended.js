@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import * as kernel from './kernel.js'
 import * as uidmap from './uidmap.js'
 
@@ -606,4 +607,587 @@ export async function profileLike (userId, start, limit) {
       user_list: vote ? vote.all(5).map((x) => mapUser(rd(x))) : []
     }
   }
+}
+/* ============ 补齐：群标签 / 管理员权限 / 群文件夹 / 群分享 / 可疑好友 / 杂项 / 系统表情 ============ */
+
+async function resolveGroupUid (groupId, userId) {
+  const s = String(userId ?? '').trim()
+  if (/^u_/.test(s)) return s
+  if (!/^\d{5,12}$/.test(s)) throw new Error('需要 QQ 号')
+  try {
+    const u = uidmap.resolve(s)
+    if (u && u.ok && u.uid) return String(u.uid)
+  } catch {}
+  try {
+    const r = await kernel.call('groupMembersOidb', { id: String(groupId) }, 20000)
+    if (r.ok) {
+      let d = r.ret
+      try { d = typeof d === 'string' ? JSON.parse(d) : d } catch {}
+      const arr = Array.isArray(d) ? d : (d && d.list) || []
+      const hit = arr.find((m) => String(m.uin ?? m.qq ?? m.user_id ?? '') === s)
+      if (hit && hit.uid) return String(hit.uid)
+    }
+  } catch {}
+  throw new Error('未找到群成员 ' + s + ' 的成员标识')
+}
+
+let _selfUidCache = ''
+async function selfUid () {
+  if (_selfUidCache) return _selfUidCache
+  const uin = String(await selfUin())
+  try {
+    const u = uidmap.resolve(uin)
+    if (u && u.ok && u.uid) { _selfUidCache = String(u.uid); return _selfUidCache }
+  } catch {}
+  const r = await kernel.call('find_uid', { uin }, 8000)
+  if (r.ok) {
+    let d = r.ret
+    try { d = typeof d === 'string' ? JSON.parse(d) : d } catch {}
+    if (d && /^u_/.test(String(d.uid || ''))) {
+      _selfUidCache = String(d.uid)
+      return _selfUidCache
+    }
+  }
+  throw new Error('未能获取当前账号的成员标识')
+}
+
+/* 群资料标签（0x967C_0 读 / 0x967D_0 加 / 0x967E_0 删），按 group_class 分类操作 */
+export async function groupTags (groupClass) {
+  const gc = Number(groupClass)
+  if (!Number.isInteger(gc) || gc < 0) throw new Error('group_class 不合法')
+  const o = []
+  pv(o, 1, gc, true)
+  const body = await oidb(0x967c, 0, Buffer.from(o), false)
+  const e = rd(body)
+  return {
+    tags: e.all(1).map((raw) => {
+      const t = rd(raw)
+      return { id: t.num(1), name: t.str(2), type: t.num(3) }
+    })
+  }
+}
+
+export async function addGroupTag (groupClass, name) {
+  const gc = Number(groupClass)
+  const nm = String(name ?? '').trim()
+  if (!Number.isInteger(gc) || gc < 0) throw new Error('group_class 不合法')
+  if (!nm) throw new Error('标签名不能为空')
+  const o = []
+  pv(o, 1, gc, true)
+  ps(o, 2, nm, true)
+  await oidb(0x967d, 0, Buffer.from(o), false)
+  return { ok: true }
+}
+
+export async function deleteGroupTag (groupClass, name) {
+  const gc = Number(groupClass)
+  const nm = String(name ?? '').trim()
+  if (!Number.isInteger(gc) || gc < 0) throw new Error('group_class 不合法')
+  if (!nm) throw new Error('标签名不能为空')
+  const o = []
+  pv(o, 1, gc, true)
+  ps(o, 2, nm, true)
+  await oidb(0x967e, 0, Buffer.from(o), false)
+  return { ok: true }
+}
+
+/* 管理员接收加群验证消息状态（0xFE7_4 读 / 0x904_1 写） */
+export async function adminReceiveVerify (groupId, userId) {
+  const g = Number(groupId)
+  if (!g) throw new Error('缺少 group_id')
+  const uid = await resolveGroupUid(g, userId)
+  const o = []
+  pv(o, 1, g)
+  pv(o, 2, 3, true)
+  pv(o, 3, 0, true)
+  const flt = []
+  pv(flt, 104, 1, true)
+  pb(o, 4, Buffer.from(flt))
+  const mem = []
+  ps(mem, 2, uid, true)
+  pb(o, 5, Buffer.from(mem))
+  const body = await oidb(0xfe7, 4, Buffer.from(o), false)
+  const e = rd(body)
+  const members = e.all(2).map((raw) => rd(raw))
+  for (const m of members) {
+    const ident = m.msg(1)
+    if (!ident || ident.str(2) !== uid) continue
+    if (m.f(104) == null) return null
+    return (m.num(104) & 64) === 0
+  }
+  throw new Error('管理员验证状态响应中没有目标成员')
+}
+
+export async function setAdminReceiveVerify (groupId, userId, enable) {
+  const g = Number(groupId)
+  const u = Number(userId)
+  if (!g || !u) throw new Error('需要 group_id 和 user_id')
+  const op = []
+  pv(op, 1, u)
+  pv(op, 2, 1)
+  pv(op, 3, enable ? 1 : 0, true)
+  const o = []
+  pv(o, 1, g)
+  pb(o, 2, Buffer.from(op))
+  const body = await oidb(0x904, 1, Buffer.from(o), true)
+  const e = rd(body)
+  if (e.num(1) && e.num(1) !== g) throw new Error('响应群号不匹配')
+  const res = e.msg(2)
+  if (!res || !res.all(1).some((x) => Number(x) === u)) throw new Error('服务端未确认目标管理员')
+  return { ok: true }
+}
+
+/* 管理员权限（0x9164_2 读 / 0x9C1C_2 写）：撤回成员消息、移除成员（含每日上限） */
+export async function groupAdminPermissions (groupId, userId) {
+  const g = Number(groupId)
+  const u = Number(userId)
+  if (!g || !u) throw new Error('需要 group_id 和 user_id')
+  const flt = []
+  pb(flt, 52, Buffer.from([1]), true)
+  const o = []
+  pv(o, 1, g)
+  pv(o, 2, u)
+  pb(o, 4, Buffer.from(flt))
+  const body = await oidb(0x9164, 2, Buffer.from(o), true)
+  const e = rd(body)
+  const member = e.all(3).map((raw) => rd(raw)).find((m) => m.num(1) === u)
+  const out = {
+    group_id: g,
+    user_id: u,
+    recall_member_message: null,
+    kick_member: null,
+    kick_member_per_day: null,
+    receive_verify: null
+  }
+  if (member) {
+    const ext = member.msg(3)
+    const perms = ext ? ext.msg(52) : null
+    for (const item of perms ? perms.all(1).map((raw) => rd(raw)) : []) {
+      const id = item.num(1)
+      const value = item.num(2)
+      const enabled = value === 0 ? null : value === 1
+      if (id === 2) out.recall_member_message = enabled
+      else if (id === 1) {
+        out.kick_member = enabled
+        if (enabled) {
+          const extra = item.f(3)
+          if (Buffer.isBuffer(extra)) out.kick_member_per_day = rd(extra).num(1)
+        }
+      }
+    }
+  }
+  try { out.receive_verify = await adminReceiveVerify(g, u) } catch {}
+  return out
+}
+
+export async function setGroupAdminPermissions (groupId, userId, patch) {
+  const g = Number(groupId)
+  const u = Number(userId)
+  const p = patch || {}
+  if (!g || !u) throw new Error('需要 group_id 和 user_id')
+  const hasRecall = p.recall_member_message !== undefined
+  const hasKick = p.kick_member !== undefined
+  if (!hasRecall && !hasKick) throw new Error('至少要指定 recall_member_message 或 kick_member')
+  const perDay = p.kick_member_per_day
+  if (p.kick_member === true) {
+    if (perDay === undefined || ![0, 5, 10, 20, 50, 100, 200].includes(Number(perDay))) {
+      throw new Error('开启 kick_member 时 kick_member_per_day 只能是 0/5/10/20/50/100/200')
+    }
+  } else if (perDay !== undefined) {
+    throw new Error('kick_member_per_day 仅在 kick_member=true 时可用')
+  }
+  const o = []
+  pv(o, 1, g)
+  pv(o, 2, u)
+  if (hasKick) {
+    const item = []
+    pv(item, 1, 1)
+    pv(item, 2, p.kick_member ? 1 : 2)
+    if (p.kick_member) {
+      const ex = []
+      pv(ex, 1, Number(perDay), true)
+      pb(item, 3, Buffer.from(ex), true)
+    }
+    pb(o, 3, Buffer.from(item))
+  }
+  if (hasRecall) {
+    const item = []
+    pv(item, 1, 2)
+    pv(item, 2, p.recall_member_message ? 1 : 2)
+    pb(o, 3, Buffer.from(item))
+  }
+  await oidb(0x9c1c, 2, Buffer.from(o), false)
+  return { ok: true }
+}
+
+/* 群备注（0xF16_1，仅本账号可见） */
+export async function setGroupRemark (groupId, remark) {
+  const g = Number(groupId)
+  if (!g) throw new Error('缺少 group_id')
+  const inner = []
+  pv(inner, 1, g)
+  ps(inner, 3, String(remark ?? ''), true)
+  const o = []
+  pb(o, 1, Buffer.from(inner))
+  pv(o, 12, 0, true)
+  await oidb(0xf16, 1, Buffer.from(o), false)
+  return { ok: true }
+}
+
+/* 群文件夹：删除（0x6D7_1）/ 重命名（0x6D7_2），uinForm=1 */
+function ensureFolderResult (e, field, label) {
+  const r = e.msg(field)
+  if (!r) throw new Error(label + '响应缺少结果段')
+  const rc = r.num(1)
+  if (rc) throw new Error(label + '失败：' + rc + ' ' + (r.str(2) || r.str(3) || ''))
+}
+
+export async function deleteGroupFileFolder (groupId, folderId) {
+  const g = Number(groupId)
+  const fid = String(folderId ?? '').trim()
+  if (!g) throw new Error('缺少 group_id')
+  if (!fid) throw new Error('缺少 folder_id')
+  const del = []
+  pv(del, 1, g)
+  ps(del, 3, fid, true)
+  const o = []
+  pb(o, 2, Buffer.from(del))
+  const body = await oidb(0x6d7, 1, Buffer.from(o), true)
+  ensureFolderResult(rd(body), 2, '删除群文件夹')
+  return { ok: true }
+}
+
+export async function renameGroupFileFolder (groupId, folderId, newName) {
+  const g = Number(groupId)
+  const fid = String(folderId ?? '').trim()
+  const nm = String(newName ?? '').trim()
+  if (!g) throw new Error('缺少 group_id')
+  if (!fid) throw new Error('缺少 folder_id')
+  if (!nm) throw new Error('缺少 new_folder_name')
+  const ren = []
+  pv(ren, 1, g)
+  ps(ren, 3, fid, true)
+  ps(ren, 4, nm, true)
+  const o = []
+  pb(o, 3, Buffer.from(ren))
+  const body = await oidb(0x6d7, 2, Buffer.from(o), true)
+  ensureFolderResult(rd(body), 3, '重命名群文件夹')
+  return { ok: true }
+}
+
+/* 转存群文件（0x6D9_0）：临时群文件转成永久群文件 */
+export async function transGroupFile (groupId, fileId) {
+  const g = Number(groupId)
+  const fid = String(fileId ?? '').trim()
+  if (!g) throw new Error('缺少 group_id')
+  if (!fid) throw new Error('缺少 file_id')
+  const tf = []
+  pv(tf, 1, g)
+  pv(tf, 2, 7)
+  pv(tf, 3, 102)
+  ps(tf, 4, fid, true)
+  const o = []
+  pb(o, 1, Buffer.from(tf))
+  const body = await oidb(0x6d9, 0, Buffer.from(o), false)
+  const r = rd(body).msg(1)
+  if (!r) throw new Error('转存群文件响应缺少结果段')
+  const rc = r.num(1)
+  if (rc) throw new Error('转存群文件失败：' + rc + ' ' + (r.str(2) || r.str(3) || ''))
+  return { ok: true }
+}
+
+/* 私聊文件下载直链（0xE37_1200）：需 fileId + fileHash（可空） */
+export async function getPrivateFileUrl (fileId, fileHash) {
+  const fid = String(fileId ?? '').trim()
+  if (!fid) throw new Error('缺少 file_id')
+  const uid = await selfUid()
+  const inner = []
+  ps(inner, 10, uid, true)
+  ps(inner, 20, fid, true)
+  pv(inner, 30, 2, true)
+  if (fileHash) ps(inner, 60, String(fileHash))
+  const o = []
+  pv(o, 1, 1200)
+  pv(o, 2, 1)
+  pb(o, 14, Buffer.from(inner))
+  pv(o, 101, 3)
+  pv(o, 102, 103)
+  pv(o, 200, 1)
+  pb(o, 99999, Buffer.from([0xc0, 0x85, 0x2c, 0x01]), true)
+  const body = await oidb(0xe37, 1200, Buffer.from(o), false)
+  const e = rd(body)
+  const b = e.msg(14)
+  const res = b ? b.msg(30) : null
+  const server = res ? res.str(20) : ''
+  const port = res ? res.num(40) : 0
+  const url = res ? res.str(50) : ''
+  if (!server || !port || !url) throw new Error('私聊文件直链响应不完整')
+  return { url: `http://${server}:${port}${url}&isthumb=0` }
+}
+
+/* 群分享链接（0x9060_3） */
+export async function groupShareLink (groupId, needShortUrl = true, additionalParam = '') {
+  const g = Number(groupId)
+  if (!g) throw new Error('缺少 group_id')
+  const grp = []
+  pv(grp, 1, g)
+  if (additionalParam) ps(grp, 3, String(additionalParam))
+  pv(grp, 4, needShortUrl === false ? 0 : 1, true)
+  const o = []
+  pv(o, 1, 2)
+  pb(o, 12, Buffer.from(grp))
+  const body = await oidb(0x9060, 3, Buffer.from(o), true)
+  const e = rd(body)
+  const gr = e.msg(12)
+  const url = gr ? gr.str(1) : ''
+  if (!url) throw new Error('群分享链接响应为空')
+  return { url }
+}
+
+/* 可疑好友申请（0xD69_0 列表；0xD72_0 同意；0xD69_0 field1=3 拒绝） */
+export async function doubtFriends (count = 50, cookie = '') {
+  const n = Math.max(0, Number(count) || 50)
+  const inner = []
+  pv(inner, 1, n, true)
+  if (cookie) ps(inner, 2, String(cookie))
+  const o = []
+  pv(o, 1, 1)
+  pb(o, 2, Buffer.from(inner))
+  const body = await oidb(0xd69, 0, Buffer.from(o), true)
+  const e = rd(body)
+  const b = e.msg(2)
+  const list = b ? b.all(1) : []
+  return list.map((raw) => {
+    const it = rd(raw)
+    const f1 = it.f(1)
+    let uid = ''
+    let uin = 0
+    if (Buffer.isBuffer(f1)) uid = f1.toString('utf8')
+    else if (f1 != null) uin = Number(f1)
+    return {
+      uid,
+      user_id: uin,
+      nick: it.str(2),
+      age: it.num(3),
+      sex: it.num(4),
+      msg: it.str(5),
+      source: it.str(6),
+      reason: it.str(7),
+      reqTime: it.f(8) != null ? it.num(8) : 0,
+      group_code: it.f(9) != null ? String(it.num(9)) : ''
+    }
+  })
+}
+
+export async function handleDoubtFriendRequest (flag, approve = true) {
+  const uid = String(flag ?? '').trim()
+  if (!uid || uid === '0') throw new Error('flag/uid 不能为空')
+  if (approve) {
+    const self = await selfUid()
+    const o = []
+    ps(o, 1, self, true)
+    ps(o, 2, uid, true)
+    pv(o, 3, 0, true)
+    await oidb(0xd72, 0, Buffer.from(o), false)
+  } else {
+    const inner = []
+    ps(inner, 1, uid, true)
+    const o = []
+    pv(o, 1, 3)
+    pb(o, 3, Buffer.from(inner))
+    await oidb(0xd69, 0, Buffer.from(o), true)
+  }
+  return { ok: true }
+}
+
+/* 英译中（0x990_2） */
+export async function translateEn2Zh (words) {
+  const arr = (Array.isArray(words) ? words : []).map(String)
+  if (!arr.length) return { words: [] }
+  const tr = []
+  ps(tr, 1, 'en', true)
+  ps(tr, 2, 'zh', true)
+  for (const w of arr) ps(tr, 3, w, true)
+  const o = []
+  pb(o, 2, Buffer.from(tr))
+  pv(o, 10, 1, true)
+  pv(o, 12, 1, true)
+  const body = await oidb(0x990, 2, Buffer.from(o), false)
+  const e = rd(body)
+  const r = e.msg(2)
+  if (!r) throw new Error('翻译响应为空')
+  return {
+    words: r.all(6).map((x) => (Buffer.isBuffer(x) ? x.toString('utf8') : String(x)))
+  }
+}
+
+/* 服务端 OCR（0xE07_0），image 需为 http(s) 地址 */
+export async function ocrImage (imageUrl) {
+  const url = String(imageUrl ?? '').trim()
+  if (!/^https?:\/\//i.test(url)) throw new Error('需要 http(s) 图片地址')
+  const rb = []
+  ps(rb, 1, url, true)
+  const o = []
+  pv(o, 1, 1)
+  pv(o, 2, 0, true)
+  pv(o, 3, 1)
+  pb(o, 10, Buffer.from(rb))
+  const body = await oidb(0xe07, 0, Buffer.from(o), false)
+  const e = rd(body)
+  const rc = e.num(1)
+  if (rc) throw new Error('OCR 失败：' + rc + ' ' + (e.str(2) || e.str(3) || ''))
+  const rsp = e.msg(10)
+  const texts = []
+  if (rsp) {
+    for (const raw of rsp.all(1)) {
+      const d = rd(raw)
+      const pg = d.msg(3)
+      texts.push({
+        text: d.str(1),
+        confidence: d.num(2),
+        coordinates: pg ? pg.all(1).map((c) => { const cc = rd(c); return { x: cc.num(1), y: cc.num(2) } }) : []
+      })
+    }
+  }
+  return { texts, language: rsp ? rsp.str(2) : '' }
+}
+
+/* 数据库解密密钥（0xCDE_2）：db_path 读 0x2f 起 128 字节作为 salt */
+export async function requestDecryptKey (dbPath) {
+  const p = String(dbPath ?? '').trim()
+  if (!p) throw new Error('缺少 db_path')
+  let buf
+  try { buf = fs.readFileSync(p) } catch { throw new Error('读不到数据库文件：' + p) }
+  if (buf.length < 0xaf) throw new Error('数据库文件过短')
+  const salt = buf.subarray(0x2f, 0xaf).toString('utf8')
+  if (!/^[0-9a-fA-F]{128}$/.test(salt)) throw new Error('db_salt 非法（应为 128 位十六进制）')
+  const info = []
+  ps(info, 1, salt.toLowerCase(), true)
+  const o = []
+  pb(o, 2, Buffer.from(info))
+  const body = await oidb(0xcde, 2, Buffer.from(o), false)
+  const e = rd(body)
+  const inf = e.msg(2)
+  const key = inf ? inf.str(1) : ''
+  if (!key) throw new Error('解密密钥响应为空')
+  return { db_key: key }
+}
+
+/* 点击内联键盘按钮（0x112E_1） */
+export async function clickInlineKeyboardButton (groupId, botAppid, buttonId, callbackData, msgSeq) {
+  const g = Number(groupId)
+  const appid = Number(botAppid)
+  const seq = Number(msgSeq)
+  const bid = String(buttonId ?? '').trim()
+  if (!g) throw new Error('缺少 group_id')
+  if (!appid) throw new Error('缺少 bot_appid')
+  if (!seq) throw new Error('缺少 msg_seq')
+  if (!bid) throw new Error('缺少 button_id')
+  const o = []
+  pv(o, 3, appid)
+  pv(o, 4, seq)
+  ps(o, 5, bid, true)
+  if (callbackData) ps(o, 6, String(callbackData))
+  pv(o, 7, 0, true)
+  pv(o, 8, g)
+  pv(o, 9, 1)
+  const body = await oidb(0x112e, 1, Buffer.from(o), false)
+  const e = rd(body)
+  return {
+    result: e.num(3),
+    errMsg: e.str(5),
+    status: 0,
+    promptText: e.str(4),
+    promptType: 0,
+    promptIcon: 0
+  }
+}
+
+/* 系统表情目录（0x9154_1 全量 / 0x9155_1 单个） */
+let sysFaceCache = { at: 0, packs: [] }
+
+function parseSysFaceEmoji (raw) {
+  const e = rd(raw)
+  const urlMsg = e.msg(8)
+  const numOrNull = (f) => (e.f(f) != null ? e.num(f) : null)
+  const out = {
+    q_sid: e.str(1),
+    q_des: e.str(2),
+    em_code: e.str(3),
+    q_cid: numOrNull(4),
+    ani_sticker_type: numOrNull(5),
+    ani_sticker_pack_id: numOrNull(6),
+    ani_sticker_id: numOrNull(7),
+    url: urlMsg && urlMsg.str(1) ? urlMsg.str(1) : null,
+    emoji_name_alias: e.all(9).map((x) => (Buffer.isBuffer(x) ? x.toString('utf8') : String(x))),
+    ani_sticker_width: numOrNull(13),
+    ani_sticker_height: numOrNull(14),
+    is_super: false
+  }
+  out.is_super = out.ani_sticker_type != null && out.ani_sticker_type > 0
+  return out
+}
+
+function sysFaceLookup (faceId) {
+  const id = String(faceId)
+  for (const pack of sysFaceCache.packs) {
+    for (const f of pack.emojis) if (f.q_sid === id) return f
+  }
+  return null
+}
+
+export async function sysFaces (refresh = false) {
+  if (!refresh && sysFaceCache.packs.length && Date.now() - sysFaceCache.at < 24 * 3600 * 1000) {
+    return { packs: sysFaceCache.packs }
+  }
+  const o = []
+  pv(o, 1, 0, true)
+  pv(o, 2, 7)
+  pv(o, 3, 0, true)
+  const body = await oidb(0x9154, 1, Buffer.from(o), false)
+  const e = rd(body)
+  const packs = []
+  for (const [field, defName] of [[2, ''], [3, ''], [4, 'MagicFace']]) {
+    const content = e.msg(field)
+    if (!content) continue
+    for (const rawList of content.all(1)) {
+      const lst = rd(rawList)
+      const emojis = lst.all(2).map((raw) => parseSysFaceEmoji(raw)).filter((x) => x.q_sid)
+      packs.push({ pack_name: lst.str(1) || defName, emojis })
+    }
+  }
+  sysFaceCache = { at: Date.now(), packs }
+  return { packs }
+}
+
+export async function sysFaceEntity (faceId, refresh = false) {
+  const id = String(faceId)
+  if (!/^\d+$/.test(id)) throw new Error('face_id 不合法')
+  if (refresh || !sysFaceCache.packs.length) await sysFaces(!!refresh)
+  const cached = sysFaceLookup(id)
+  if (cached) return cached
+  const o = []
+  ps(o, 1, id, true)
+  const body = await oidb(0x9155, 1, Buffer.from(o), false)
+  const em = rd(body).f(1)
+  if (!Buffer.isBuffer(em)) return null
+  return parseSysFaceEmoji(em)
+}
+
+export async function sysFaceSearch (query) {
+  const q = String(query ?? '').trim().toLowerCase()
+  if (!q) return { faces: [] }
+  if (!sysFaceCache.packs.length) await sysFaces(false)
+  const out = []
+  for (const pack of sysFaceCache.packs) {
+    for (const f of pack.emojis) {
+      const hit = String(f.q_sid).includes(q) ||
+        String(f.q_des).toLowerCase().includes(q) ||
+        String(f.em_code).toLowerCase().includes(q) ||
+        (f.emoji_name_alias || []).some((a) => String(a).toLowerCase().includes(q)) ||
+        String(pack.pack_name).toLowerCase().includes(q)
+      if (hit) out.push(f)
+    }
+  }
+  return { faces: out }
 }

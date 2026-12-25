@@ -1235,7 +1235,10 @@ export const ACTION_ALIASES = {
   delete_message: 'delete_msg',
   get_self_info: 'get_login_info',
   leave_group: 'set_group_leave',
-  get_version: 'get_version_info'
+  get_version: 'get_version_info',
+  _del_group_notice: 'delete_group_notice',
+  fetch_ptt_text: 'get_record_text',
+  list_filesets: 'list_flash_filesets'
 }
 
 /* [QQ-MEDIA-TIMEOUT-1205] 图片/视频/语音要经 QQ 侧上传+转码，15s 常不够（实测 176KB 图连发两次都撞 1401 超时）→ 按消息类型放宽；纯文本仍 15s，别把真故障拖成半分钟 */
@@ -2577,6 +2580,195 @@ async function handleActionInner (action, params, echo) {
     catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
+  /* ---------- 补齐能力：群标签 / 管理员权限 / 群文件夹 / 群分享 / 可疑好友 / 杂项 / 系统表情 ---------- */
+  if (action === 'get_group_tags') {
+    try { return base('ok', 0, await extended.groupTags(params.group_class ?? params.groupClass), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'add_group_tag') {
+    try { return base('ok', 0, await extended.addGroupTag(params.group_class ?? params.groupClass, params.name ?? params.tag), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'delete_group_tag') {
+    try { return base('ok', 0, await extended.deleteGroupTag(params.group_class ?? params.groupClass, params.name ?? params.tag), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_group_remark') {
+    try { return base('ok', 0, await extended.setGroupRemark(params.group_id, params.remark ?? params.card ?? ''), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_group_admin_permissions') {
+    try { return base('ok', 0, await extended.groupAdminPermissions(params.group_id, params.user_id), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_group_admin_permissions') {
+    try {
+      return base('ok', 0, await extended.setGroupAdminPermissions(params.group_id, params.user_id, {
+        recall_member_message: params.recall_member_message,
+        kick_member: params.kick_member,
+        kick_member_per_day: params.kick_member_per_day
+      }), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_group_admin_receive_verify') {
+    try { return base('ok', 0, await extended.setAdminReceiveVerify(params.group_id, params.user_id, params.enable !== false), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'delete_group_file_folder') {
+    try { return base('ok', 0, await extended.deleteGroupFileFolder(params.group_id, params.folder_id ?? params.fid), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'rename_group_file_folder') {
+    try { return base('ok', 0, await extended.renameGroupFileFolder(params.group_id, params.folder_id ?? params.fid, params.new_folder_name ?? params.name), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'trans_group_file') {
+    try { return base('ok', 0, await extended.transGroupFile(params.group_id, params.file_id ?? params.fileId), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_private_file_url') {
+    try { return base('ok', 0, await extended.getPrivateFileUrl(params.file_id ?? params.fileId, params.file_hash ?? params.fileHash ?? ''), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_group_share_link') {
+    try { return base('ok', 0, await extended.groupShareLink(params.group_id, params.need_short_url !== false, params.additional_param ?? ''), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_doubt_friends_add_request') {
+    try { return base('ok', 0, await extended.doubtFriends(params.count ?? 50), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_doubt_friends_add_request') {
+    try { return base('ok', 0, await extended.handleDoubtFriendRequest(params.flag ?? params.uid, params.approve !== false), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_group_ignored_notifies' || action === 'get_group_ignore_add_request') {
+    try {
+      const list = await approval.getGroupRequests()
+      const filtered = list.filter((x) => x.filtered)
+      if (action === 'get_group_ignore_add_request') {
+        return base('ok', 0, filtered.map((x) => ({
+          request_id: x.seq, invitor_uin: x.invitor_uin, invitor_nick: x.invitor_name,
+          group_id: x.group_id, message: x.comment, group_name: x.group_name,
+          checked: x.state !== 1, actor: x.operator_uin, requester_nick: x.target_name
+        })), '')
+      }
+      return base('ok', 0, filtered.map((x) => ({
+        group_id: x.group_id, group_name: x.group_name, request_id: x.seq,
+        requester_uin: x.target_uin, requester_nick: x.target_name, message: x.comment,
+        checked: x.state !== 1, actor: x.operator_uin,
+        invitor_uin: x.invitor_uin, invitor_nick: x.invitor_name, flag: x.flag
+      })), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'translate_en2zh') {
+    try { return base('ok', 0, await extended.translateEn2Zh(params.words), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'ocr_image' || action === '.ocr_image') {
+    try { return base('ok', 0, await extended.ocrImage(params.image), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'request_decrypt_key') {
+    try { return base('ok', 0, await extended.requestDecryptKey(params.db_path), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'click_inline_keyboard_button') {
+    try { return base('ok', 0, await extended.clickInlineKeyboardButton(params.group_id, params.bot_appid, params.button_id, params.callback_data ?? '', params.msg_seq), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'send_packet' || action === '.send_packet') {
+    const cmd = String(params.cmd || '')
+    const data = String(params.data || '')
+    if (!cmd) return base('failed', 1400, null, '缺少 cmd')
+    if (!/^[0-9a-fA-F]*$/.test(data) || data.length % 2 !== 0) return base('failed', 1400, null, 'data 必须是偶数长度十六进制')
+    try {
+      const r = await kernel.call('sso_raw', { cmd, body_hex: data }, 20000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      let d = r.ret
+      try { d = typeof d === 'string' ? JSON.parse(d) : d } catch {}
+      if (params.rsp === false) return base('ok', 0, null, '')
+      return base('ok', 0, (d && d.rawHex) || '', '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'fetch_sys_faces') {
+    try { return base('ok', 0, await extended.sysFaces(!!params.refresh), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'fetch_face_entity') {
+    try { return base('ok', 0, await extended.sysFaceEntity(params.face_id, !!params.refresh), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'search_sys_faces') {
+    try { return base('ok', 0, await extended.sysFaceSearch(params.query), '') }
+    catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'fetch_super_face_id') {
+    try {
+      const face = await extended.sysFaceEntity(params.face_id, !!params.refresh)
+      return base('ok', 0, { is_super: !!(face && face.is_super) }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === '_get_model_show') {
+    const model = String(params.model || 'frishluna')
+    return base('ok', 0, [{ variants: { model_show: model, need_pay: false } }], '')
+  }
+  if (action === '_set_model_show') return base('ok', 0, null, '')
+  if (action === 'upload_forward_msg' || action === 'upload_foward_msg') {
+    try {
+      const r = await kernel.call('upload_forward_msg', params, 60000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, r.err)
+      let d = r.ret
+      try { d = typeof d === 'string' ? JSON.parse(d) : d } catch {}
+      const rid = String((d && (d.resId || d.res_id)) || '')
+      const out = { res_id: rid, forward_id: rid, message_id: 0 }
+      if (params.group_id !== undefined && Number(params.group_id) > 0) out.group_id = Number(params.group_id)
+      return base('ok', 0, out, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
+  /* 表情回应：get_emoji_likes（聚合列表）/ fetch_emoji_like（分页结构） */
+  if (action === 'get_emoji_likes' || action === 'fetch_emoji_like') {
+    if (!params.message_id) return base('failed', 1400, null, '缺少 message_id')
+    try {
+      const loc = await locateGroupMsg(params.message_id)
+      const code = normalizeEmojiCode(params.emoji_id ?? params.emojiId ?? params.reaction_id ?? '')
+      if (!code) return base('failed', 1400, null, '缺少 emoji_id')
+      const fetchPage = async (cookieStr, cnt) => {
+        const kr = await kernel.call('emoji_likes_list', {
+          group_id: loc.group, msgSeq: String(loc.seq), emoji_id: code,
+          emoji_type: params.emoji_type, cookie: cookieStr, count: cnt
+        }, 15000)
+        if (!kr.ok) throw new Error(kr.err || '查询表情回应失败')
+        let kd = kr.ret
+        try { kd = typeof kd === 'string' ? JSON.parse(kd) : kd } catch {}
+        if (!kd || !Array.isArray(kd.users)) throw new Error('表情回应响应为空')
+        return kd
+      }
+      if (action === 'get_emoji_likes') {
+        const all = []
+        let cookie = ''
+        for (let i = 0; i < 20; i++) {
+          const kd = await fetchPage(cookie, 50)
+          for (const u of kd.users) all.push({ user_id: String(u.user_id ?? u.uin ?? ''), nick_name: '' })
+          if (kd.is_last || !kd.cookie || all.length >= 1000) break
+          cookie = kd.cookie
+        }
+        return base('ok', 0, { emoji_like_list: all }, '')
+      }
+      const kd = await fetchPage(String(params.cookie || ''), Number(params.count) || 10)
+      const out = {
+        result: 0,
+        errMsg: '',
+        emojiLikesList: kd.users.map((u) => ({ tinyId: String(u.user_id ?? u.uin ?? ''), nickName: '', headUrl: '' })),
+        cookie: kd.is_last ? '' : String(kd.cookie || ''),
+        isLastPage: !!kd.is_last,
+        isFirstPage: !params.cookie
+      }
+      return base('ok', 0, out, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+
   /* 群扩展查询 */
   if (action === 'get_group_at_all_remain') {
     try { return base('ok', 0, await extended.atAllRemain(params.group_id), '') }
@@ -3453,6 +3645,37 @@ export const SUPPORTED_ACTIONS = [
   'send_private_forward_msg',
   'send_forward_msg',
   'get_supported_actions',
+  'get_group_tags',
+  'add_group_tag',
+  'delete_group_tag',
+  'set_group_remark',
+  'get_group_admin_permissions',
+  'set_group_admin_permissions',
+  'set_group_admin_receive_verify',
+  'delete_group_file_folder',
+  'rename_group_file_folder',
+  'trans_group_file',
+  'get_private_file_url',
+  'get_group_share_link',
+  'get_doubt_friends_add_request',
+  'set_doubt_friends_add_request',
+  'get_group_ignored_notifies',
+  'get_group_ignore_add_request',
+  'translate_en2zh',
+  'ocr_image',
+  'request_decrypt_key',
+  'click_inline_keyboard_button',
+  'send_packet',
+  'fetch_sys_faces',
+  'fetch_face_entity',
+  'search_sys_faces',
+  'fetch_super_face_id',
+  '_get_model_show',
+  '_set_model_show',
+  'upload_forward_msg',
+  'upload_foward_msg',
+  'get_emoji_likes',
+  'fetch_emoji_like',
   /* OneBot v12 口径别名（v11 名不变） */
   'send_message', 'delete_message', 'get_self_info', 'leave_group', 'get_version']
 

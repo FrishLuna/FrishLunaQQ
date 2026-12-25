@@ -671,6 +671,15 @@ function translate (action, params) {
         }
       }
     }
+    case 'upload_forward_msg':
+    case 'upload_foward_msg': {
+      const isGroup = p.group_id !== undefined && Number(p.group_id) > 0
+      const rawNodes = Array.isArray(p.messages) ? p.messages : (Array.isArray(p.message) ? p.message : [])
+      if (!rawNodes.length) throw new Error('转发消息内容不能为空')
+      const nodes = parseForwardNodes(rawNodes)
+      const peer = isGroup ? String(p.group_id) : String(getSelfId() || '10000')
+      return { name: 'forwardUpload', args: { type: isGroup ? 'group' : 'private', peer, nodes } }
+    }
     case 'get_forward_msg': {
       const rid = p.res_id ?? p.forward_id
       if (rid) return { name: 'forwardGet', args: { resId: String(rid) } }
