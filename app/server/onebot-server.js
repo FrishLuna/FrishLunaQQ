@@ -17,6 +17,7 @@ import * as collection from './collection.js'
 import * as voice from './voice.js'
 import * as pushHook from './push-webhook.js'
 import * as groupNotice from './group-notice.js'
+import * as groupAlbum from './group-album.js'
 import { normalizeRole, replyPreviewText } from './protocol/onebot11.js'
 import * as ob12 from './protocol/onebot12.js'
 
@@ -2436,11 +2437,65 @@ async function handleActionInner (action, params, echo) {
     try { return base('ok', 0, await qzone.cookiesDebug(), '') } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
-  /* 群相册：列表（qun_list_album_v2）+ 传图（HTTP sliceUpload 分片） */
+  /* 群相册：原生 trpc（QunAlbum.trpc.qzone.*，客户端 SSO 通道，不用网页 cookie）；传图仍是 HTTP 分片 */
   if (action === 'get_group_album_list') {
     try {
-      const r = await qzone.albumList({ group: params.group_id })
-      return base('ok', 0, r.album.map((a) => ({ album_id: a.id, album_name: a.name, pic_num: a.picNum, create_time: a.createTime, owner: a.owner, owner_nick: a.ownerNick })), '')
+      const r = await groupAlbum.albumList({ group: params.group_id, attach_info: params.attach_info ?? params.attachInfo ?? '' })
+      return base('ok', 0, r.albums.map((a) => ({
+        album_id: a.album_id,
+        album_name: a.name,
+        pic_num: Number(a.upload_number) || 0,
+        create_time: Number(a.create_time) || 0,
+        last_upload_time: Number(a.last_upload_time) || 0,
+        description: a.desc || '',
+        owner: a.owner,
+        owner_nick: (a.creator && a.creator.nick) || '',
+        attach_info: r.attachInfo,
+        has_more: r.hasMore
+      })), '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'get_group_album_media_list') {
+    try {
+      const r = await groupAlbum.mediaList({
+        group: params.group_id,
+        albumId: params.album_id ?? params.albumId,
+        attachInfo: params.attach_info ?? params.attachInfo ?? ''
+      })
+      return base('ok', 0, { mediaList: r.mediaList, nextAttachInfo: r.nextAttachInfo }, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'set_group_album_media_like' || action === 'cancel_group_album_media_like') {
+    try {
+      const r = await groupAlbum.likeMedia({
+        group: params.group_id,
+        albumId: params.album_id ?? params.albumId,
+        batchId: params.batch_id ?? params.batchId,
+        lloc: params.lloc ?? params.media_id ?? '',
+        isLike: action === 'set_group_album_media_like'
+      })
+      return base('ok', 0, r, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'del_group_album_media' || action === 'delete_group_album_media') {
+    try {
+      const r = await groupAlbum.deleteMedia({
+        group: params.group_id,
+        albumId: params.album_id ?? params.albumId,
+        lloc: params.lloc ?? params.media_id
+      })
+      return base('ok', 0, r, '')
+    } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
+  }
+  if (action === 'do_group_album_comment') {
+    try {
+      const r = await groupAlbum.commentMedia({
+        group: params.group_id,
+        albumId: params.album_id ?? params.albumId,
+        lloc: params.lloc ?? params.media_id,
+        content: params.content ?? params.text
+      })
+      return base('ok', 0, r, '')
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
   if (action === 'upload_image_to_qun_album') {
@@ -3766,7 +3821,8 @@ export const SUPPORTED_ACTIONS = [
   'fetch_custom_face_detail', 'get_ai_characters', 'get_ai_record', 'get_clientkey', 'get_collection_list', 'get_cookies',
   'get_credentials', 'get_csrf_token', 'get_csrf_tokens', 'get_file', 'get_fileset_id', 'get_fileset_info',
   'get_flash_file_list', 'get_flash_file_url', 'get_forward_msg', 'get_friend_msg_history', 'get_friend_with_category', 'get_group_add_option',
-  'get_group_admin_settings', 'get_group_album_list', 'get_group_at_all_remain', 'get_group_detail_info', 'get_group_file_list', 'get_group_file_system_info',
+  'get_group_admin_settings', 'get_group_album_list', 'get_group_album_media_list', 'get_group_at_all_remain', 'get_group_detail_info', 'get_group_file_list', 'get_group_file_system_info',
+  'set_group_album_media_like', 'cancel_group_album_media_like', 'del_group_album_media', 'delete_group_album_media', 'do_group_album_comment',
   'get_group_file_url', 'get_group_files_by_folder', 'get_group_honor_info', 'get_group_info', 'get_group_info_ex', 'get_group_member_info',
   'get_group_msg_emoji_likes', 'get_group_msg_history', 'get_group_notice', 'get_group_reaction_summary', 'get_group_request_list', 'get_group_requests',
   'get_group_robot_add_option', 'get_group_root_files', 'get_group_search', 'get_group_shut_list', 'get_group_signed_list', 'get_group_todo_list',
