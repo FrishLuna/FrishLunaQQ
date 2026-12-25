@@ -2519,6 +2519,112 @@
 
   /* 把参数原样传给内核方法，返回结构（截断到 3000 字）。
      只用于确认某个 API 的真实签名和返回形态，不参与产品功能。 */
+  /* 搜群（SearchService.searchGroup）：Promise 只回受理回执，结果走 onSearchGroupResult 回调 */
+  OPS.searchGroup = function (a) {
+    var ss = svc('getSearchService')
+    if (!ss || typeof ss.searchGroup !== 'function') throw new Error('当前 QQ 版本不支持搜群')
+    var kw = String((a && (a.keyword != null ? a.keyword : a.keyWords)) || '').trim()
+    if (!kw) throw new Error('缺少关键词')
+    var want = Math.max(1, Math.min(50, Number((a && a.count) || 20) || 20))
+    var waitMs = Number((a && a.wait) || 0) || 5000
+    var exact = !!(a && (a.exact || a.exactSearch))
+    return new Promise(function (resolve) {
+      var done = false
+      var timer = null
+      var listener = null
+      function finish (o) {
+        if (done) return
+        done = true
+        if (timer) clearTimeout(timer)
+        try { if (listener != null && typeof ss.removeKernelSearchListener === 'function') ss.removeKernelSearchListener(listener) } catch (e) {}
+        resolve(JSON.stringify(o))
+      }
+      try {
+        listener = ss.addKernelSearchListener({
+          onSearchGroupResult: function (res) {
+            try {
+              if (!res || typeof res !== 'object') return
+              if (res.errorode != null && Number(res.errorode) !== 0) {
+                finish({ ok: false, err: '搜索失败（' + res.errorode + '）' })
+                return
+              }
+              var list = Array.isArray(res.groupInfos) ? res.groupInfos : []
+              var rows = []
+              for (var i = 0; i < list.length && rows.length < want; i++) {
+                var g = list[i] || {}
+                var info = g.searchGroupInfo || g
+                var gid = String(info.groupCode != null ? info.groupCode : (g.groupCode != null ? g.groupCode : ''))
+                if (!gid) continue
+                rows.push({
+                  group_id: gid,
+                  group_name: String(info.groupName || ''),
+                  member_count: Number(info.memberNum || 0) || 0,
+                  max_member_count: Number(info.maxMemberNum || 0) || 0,
+                  group_memo: String(info.fingerMemo || info.richFingerMemo || ''),
+                  group_question: String(info.groupQuestion || '')
+                })
+              }
+              finish({ ok: true, keyword: String(res.keyWord || kw), is_end: res.isEnd !== false, rows: rows })
+            } catch (e) { finish({ ok: false, err: String((e && e.message) || e) }) }
+          }
+        })
+      } catch (e) { finish({ ok: false, err: String((e && e.message) || e) }); return }
+      timer = setTimeout(function () { finish({ ok: false, err: '搜索超时（' + waitMs + 'ms 内没有结果）' }) }, waitMs)
+      try {
+        var r = ss.searchGroup({ keyWords: kw, groupNum: want, version: 2, platform: 2, penetrate: 0, exactSearch: exact })
+        if (r && typeof r.then === 'function') {
+          r.then(function (v) {
+            if (v && v.result !== undefined && Number(v.result) !== 0) finish({ ok: false, err: String(v.errMsg || ('result=' + v.result)) })
+          }, function (e) { finish({ ok: false, err: String((e && e.message) || e) }) })
+        }
+      } catch (e) { finish({ ok: false, err: String((e && e.message) || e) }) }
+    })
+  }
+
+  /* 群成员关键字搜索（SearchService.searchGroupMemberByKeyword）：全量列表受限，必须带关键词 */
+  OPS.searchGroupMember = function (a) {
+    var ss = svc('getSearchService')
+    if (!ss || typeof ss.searchGroupMemberByKeyword !== 'function') throw new Error('当前 QQ 版本不支持群成员搜索')
+    var group = String((a && (a.group != null ? a.group : a.group_id)) || '').trim()
+    var kw = String((a && (a.keyword != null ? a.keyword : a.keyWords)) || '').trim()
+    if (!/^\d+$/.test(group)) throw new Error('群号无效')
+    if (!kw) throw new Error('缺少关键词')
+    var sid = 0
+    try { sid = typeof ss.obtainNewSearchId === 'function' ? Number(ss.obtainNewSearchId()) || 0 : 0 } catch (e) {}
+    var p
+    try { p = ss.searchGroupMemberByKeyword(sid, Number(group), kw) } catch (e) { throw new Error('搜索失败：' + ((e && e.message) || e)) }
+    return Promise.resolve(p).then(function (v) {
+      var retCode = v && v.retCode != null ? Number(v.retCode) : 0
+      if (retCode !== 0) return JSON.stringify({ ok: false, err: String((v && v.errMsg) || ('retCode=' + retCode)) })
+      var list = (v && v.result && v.result.groupMemberInfoList) || []
+      var rows = list.map(function (m) {
+        var roleNum = Number(m.role) || 0
+        /* 3=管理员 4=群主 其余普通成员（对角 get_group_member_info 验过） */
+        var role = roleNum === 4 ? 'owner' : (roleNum === 3 ? 'admin' : 'member')
+        var hits = []
+        ;(m.nickHits || []).forEach(function (x) { hits.push({ field: 'nickname', text: String(x.hitText || '') }) })
+        ;(m.cardNameHits || []).forEach(function (x) { hits.push({ field: 'card', text: String(x.hitText || '') }) })
+        ;(m.remarkHits || []).forEach(function (x) { hits.push({ field: 'remark', text: String(x.hitText || '') }) })
+        ;(m.uinHits || []).forEach(function (x) { hits.push({ field: 'user_id', text: String(x.hitText || '') }) })
+        return {
+          user_id: Number(m.uin) || 0,
+          uid: String(m.uid || ''),
+          nickname: String(m.nick || ''),
+          card: String(m.cardName || ''),
+          remark: String(m.remark || ''),
+          role: role,
+          title: String(m.memberSpecialTitle || ''),
+          level: String(m.memberRealLevel != null ? m.memberRealLevel : ''),
+          join_time: Number(m.joinTime) || 0,
+          last_sent_time: Number(m.lastSpeakTime) || 0,
+          shut_up_time: Number(m.shutUpTime) || 0,
+          hits: hits
+        }
+      })
+      return JSON.stringify({ ok: true, group_id: group, keyword: kw, rows: rows })
+    }, function (e) { return JSON.stringify({ ok: false, err: String((e && e.message) || e) }) })
+  }
+
   OPS.probeCall = function (a) {
     var s = needSession()
     var getter = String((a && a.g) || 'getBuddyService')

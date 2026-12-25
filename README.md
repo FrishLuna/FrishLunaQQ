@@ -281,7 +281,7 @@ curl -s -X POST http://127.0.0.1:5760/get_forward_msg \
 - Linux 没有 `pkt` 原生模块（那是 Windows 版 wrapper.node 的 RVA hook），依赖它的个别动作会自动降级。
 - 自己发的消息不经过 QQ 推送，协议端在发送后延迟回读历史补发 `message_sent`（默认开，`messageSentEcho: false` 可关）；合并转发等没有回执的发送不补发。
 - 合并转发节点内目前支持文字、@、表情；图片等富媒体会以占位文本呈现。
-- 群搜索、成员搜索、商城表情面板尚未打通。
+- 商城表情面板尚未打通；群搜索（search_group）、群成员搜索（search_group_member）已支持。
 - 部分只读接口依赖 cookie，长时间运行后可能需要重登刷新。
 - 协议端未设令牌时对本机全开放（有跨站拦截兜底），多用户机器请务必设置令牌。
 

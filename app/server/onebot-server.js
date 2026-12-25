@@ -1308,6 +1308,123 @@ async function handleActionInner (action, params, echo) {
       return base('failed', 1500, null, String((e && e.message) || e))
     }
   }
+  /* 单条消息转发：取原消息段在目标会话重发；合并转发卡取内容重新上传 */
+  if (action === 'forward_friend_single_msg' || action === 'forward_group_single_msg') {
+    try {
+      const mid = params.message_id
+      if (mid === undefined || mid === null || mid === '') return base('failed', 1400, null, '缺少 message_id')
+      const isGroupTarget = action === 'forward_group_single_msg'
+      const tgid = isGroupTarget ? num(params.group_id) : 0
+      const tuid = isGroupTarget ? 0 : num(params.user_id)
+      if (isGroupTarget ? !tgid : !tuid) return base('failed', 1400, null, isGroupTarget ? '缺少 group_id' : '缺少 user_id')
+      if (isGroupTarget && kernel.isBlockedGroup(tgid)) return base('failed', 1400, null, `群 ${tgid} 在禁止发送名单内`)
+      const gm = await handleActionInner('get_msg', { message_id: mid }, undefined)
+      if (!gm || gm.status !== 'ok' || !gm.data) return base('failed', (gm && gm.retcode) || 1404, null, (gm && gm.message) || '找不到原消息')
+      const segs = Array.isArray(gm.data.message) ? gm.data.message : []
+      if (!segs.length) return base('failed', 1404, null, '原消息没有可转发的内容')
+      const plain = []
+      const fwdRefs = []
+      for (const sg of segs) {
+        if (!sg || !sg.type) continue
+        if (sg.type === 'reply') continue
+        if (sg.type === 'forward') { fwdRefs.push(String((sg.data && (sg.data.id ?? sg.data.res_id)) || '')); continue }
+        if (sg.type === 'image') {
+          const d = sg.data || {}
+          let fl = String(d.url || d.file || '')
+          if (fl) {
+            /* 原图地址带 rkey 会过期/400：先经 media 现签下载到本地再发 */
+            try {
+              let og = true
+              try { const mm = msgid.metaOf(mid); if (mm && Number(mm.chatType) === 1) og = false } catch {}
+              const gi = await media.getMedia({ file: fl, kind: 'image', isGroup: og })
+              if (gi && gi.file && fs.existsSync(gi.file)) fl = gi.file
+            } catch (fe) {}
+            plain.push({ type: 'image', data: { file: fl, summary: d.summary } })
+          }
+          continue
+        }
+        plain.push(sg)
+      }
+      const target = isGroupTarget ? { message_type: 'group', group_id: tgid } : { message_type: 'private', user_id: tuid }
+      const sent = []
+      if (plain.length) {
+        const r1 = await handleActionInner('send_msg', Object.assign({}, target, { message: plain }), undefined)
+        if (!r1 || r1.status !== 'ok') return base('failed', (r1 && r1.retcode) || 1500, null, (r1 && r1.message) || '转发失败')
+        sent.push(r1)
+      }
+      for (const fid of fwdRefs) {
+        if (!fid) continue
+        const fr = await kernel.call('get_forward_msg', { res_id: fid }, 20000)
+        if (!fr.ok) return base('failed', fr.retcode || 1500, null, '读取合并转发内容失败：' + (fr.err || ''))
+        let fd = fr.ret
+        try { fd = typeof fd === 'string' ? JSON.parse(fd) : fd } catch {}
+        const nodes = Array.isArray(fd) ? fd : (fd && fd.nodes) || []
+        if (!nodes.length) continue
+        const msgs = nodes.map((n) => ({
+          type: 'node',
+          data: {
+            user_id: num(n.uin) || 0,
+            nickname: String(n.name || ''),
+            content: Array.isArray(n.segments) ? n.segments : [{ type: 'text', data: { text: String(n.text || '') } }]
+          }
+        }))
+        const r2 = await handleActionInner('send_msg', Object.assign({}, target, { message: [{ type: 'forward', data: { messages: msgs } }] }), undefined)
+        if (!r2 || r2.status !== 'ok') return base('failed', (r2 && r2.retcode) || 1500, null, (r2 && r2.message) || '合并转发发送失败')
+        sent.push(r2)
+      }
+      const data = sent.length === 1 ? sent[0].data : { messages: sent.map((x) => x.data) }
+      return base('ok', 0, data, '')
+    } catch (e) { return base('failed', 1500, null, String((e && e.message) || e)) }
+  }
+
+  /* 搜群 / 群成员搜索（内核 SearchService，只读） */
+  if (action === 'search_group') {
+    try {
+      const kw = String(params.keyword ?? params.keyWords ?? params.key ?? '').trim()
+      if (!kw) return base('failed', 1400, null, '缺少 keyword')
+      const r = await kernel.call('search_group', { keyword: kw, count: Number(params.count) || 20, exact: !!params.exact }, 20000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, String(r.err || '搜索失败'))
+      const d = typeof r.ret === 'string' ? JSON.parse(r.ret || '{}') : (r.ret || {})
+      if (!d.ok) return base('failed', 1500, null, String(d.err || '搜索失败'))
+      return base('ok', 0, (d.rows || []).map((x) => ({
+        group_id: num(x.group_id),
+        group_name: String(x.group_name || ''),
+        member_count: num(x.member_count),
+        max_member_count: num(x.max_member_count),
+        group_memo: String(x.group_memo || ''),
+        group_question: String(x.group_question || '')
+      })), '')
+    } catch (e) { return base('failed', 1500, null, String((e && e.message) || e)) }
+  }
+  if (action === 'search_group_member') {
+    try {
+      const gid = num(params.group_id)
+      const kw = String(params.keyword ?? '').trim()
+      if (!gid) return base('failed', 1400, null, '缺少 group_id')
+      if (!kw) return base('failed', 1400, null, '缺少 keyword')
+      const r = await kernel.call('search_group_member', { group_id: gid, keyword: kw }, 20000)
+      if (!r.ok) return base('failed', r.retcode || 1500, null, String(r.err || '搜索失败'))
+      const d = typeof r.ret === 'string' ? JSON.parse(r.ret || '{}') : (r.ret || {})
+      if (!d.ok) return base('failed', 1500, null, String(d.err || '搜索失败'))
+      const out = (d.rows || []).map((m) => ({
+        group_id: gid,
+        user_id: num(m.user_id),
+        uid: String(m.uid || ''),
+        nickname: String(m.nickname || ''),
+        card: String(m.card || ''),
+        remark: String(m.remark || ''),
+        role: normalizeRole(m.role) || 'member',
+        title: String(m.title || ''),
+        level: String(m.level || ''),
+        join_time: num(m.join_time),
+        last_sent_time: num(m.last_sent_time),
+        shut_up_time: num(m.shut_up_time),
+        hits: Array.isArray(m.hits) ? m.hits : []
+      }))
+      try { uidmap.backfill(d.rows || []) } catch {}
+      return base('ok', 0, out, '')
+    } catch (e) { return base('failed', 1500, null, String((e && e.message) || e)) }
+  }
   /* 开发直通：默认关闭。既要挡别名 fl_eval，也要挡能直达内核调试能力的原始 action，
      否则只封一个对外名字等于没封。确实要临时 eval 时用 FL_DEV_EVAL=1 启动面板 */
   const DEV_ACTIONS = ['fl_eval', 'fl_status', 'dev_eval', 'probe_call', 'kernel_listen']
@@ -2034,6 +2151,45 @@ async function handleActionInner (action, params, echo) {
     } catch (e) { return base('failed', 1500, null, String(e.message || e)) }
   }
 
+  if (action === 'send_custom_face') {
+    try {
+      if ((params.group_id === undefined) === (params.user_id === undefined)) {
+        return base('failed', 1400, null, 'group_id 与 user_id 必须二选一')
+      }
+      const emoji = String(params.emoji_id ?? params.emoji ?? params.md5 ?? '').trim()
+      if (!emoji) return base('failed', 1400, null, '缺少 emoji_id')
+      const uin = String(kernel.getSelfId() || '')
+      if (!uin) return base('failed', 1404, null, '本号 uin 还没探到（QQ 刚启动时请稍候）')
+      let emojiId = emoji
+      if (/^[0-9a-fA-F]{32}$/.test(emoji)) {
+        /* 传 MD5：拉收藏表情列表，按 md5FromEmojiId 匹配出完整 ID */
+        const sr = await kernel.call('sso_raw', { cmd: 'Faceroam.OpReq', body_hex: customFaceListHex(uin) }, 20000)
+        if (!sr.ok) return base('failed', 1500, null, '读取收藏表情失败：' + (sr.err || ''))
+        const sd = typeof sr.ret === 'string' ? JSON.parse(sr.ret || '{}') : (sr.ret || {})
+        const ids = parseCustomFaceList(String(sd.rawHex || ''))
+        const hit = ids.find((id) => md5FromEmojiId(id).toLowerCase() === emoji.toLowerCase())
+        if (!hit) return base('failed', 1404, null, '收藏表情里没有这个 MD5')
+        emojiId = hit
+      }
+      const url = 'https://p.qpic.cn/qq_expression/' + uin + '/' + emojiId + '/0'
+      /* 内核直传 http 图被拒（170019003 verify identify fail），先落本地再发 */
+      let fileForSend = url
+      try {
+        const dl = await media.downloadFile({ url })
+        if (dl && dl.file) fileForSend = String(dl.file)
+      } catch (e) {}
+      const isGroup = params.group_id !== undefined
+      const r = await handleActionInner('send_msg', {
+        message_type: isGroup ? 'group' : 'private',
+        group_id: isGroup ? params.group_id : undefined,
+        user_id: isGroup ? undefined : params.user_id,
+        message: [{ type: 'image', data: { file: fileForSend, sub_type: 1, summary: '[动画表情]' } }]
+      }, undefined)
+      if (fileForSend !== url) { try { fs.unlinkSync(fileForSend) } catch {} }
+      if (!r || r.status !== 'ok') return base('failed', (r && r.retcode) || 1500, null, (r && r.message) || '发送失败')
+      return r
+    } catch (e) { return base('failed', 1500, null, String((e && e.message) || e)) }
+  }
   /* 添加收藏表情：本地路径 / base64:// / http 链接都收，两段上传在 payload 侧完成 */
   if (action === 'add_custom_face') {
     let file = String(params.file ?? params.path ?? params.url ?? '')
