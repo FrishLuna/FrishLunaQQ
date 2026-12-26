@@ -1235,13 +1235,19 @@
        resize = cmp rdx,0xF0 上限函数，+0x38 处 e8 → operator new。
        该版本 recv 回调改为四参数 (impl, result, errMsg, buf)，故声明 recvStyle。 */
     '9.9.38-55398-x64': { send: 'CA0A1F', recv: '253E63C', resize: '7ABC20', recvStyle: 'args' },
+    /* 9.9.38-55723：仅 wrapper.node 更新；send/resize 由 55398 指纹唯一定位，
+       recv 沿 RTTI «NodeISendSsoCmdReqCallback» → COL → 虚表槽 1，序言与 55398 一致。 */
+    '9.9.38-55723-x64': { send: 'CA573F', recv: '254BF5C', resize: '7AD630', recvStyle: 'args' },
     /* Linux（wrapper.node 是 3.2.32 内置同一份，RVA 按虚拟地址核对过：send 序言
        push r15/r14/rbx、recv 序言 push rbp）。Linux 版 initHook 只用前两参，
        resize 走 _Znwm 自分配，第三参留空。
        macOS 暂无内置条目（pkt_macos.node 可挂，版本偏移用 FL_WRAPPER_OFFSETS 提供）；没有
        可用的 RVA。缺条目时 ensureNativeHook 直接返回「当前 QQ 版本暂不支持」，
        二进制 OIDB（私聊传文件、OIDB 裸 Buffer）会退回 JS 转换器那条有损路径。 */
-    'linux-3.2.32-52194': { send: '6C45D20', recv: '393D700', resize: '' }
+    'linux-3.2.32-52194': { send: '6C45D20', recv: '393D700', resize: '' },
+    /* 3.2.36-55723：send 由 3.2.32 序言指纹唯一定位；recv 沿 typeinfo
+       «N2nt7wrapper22ISendSsoCmdReqCallbackE» 的 VTT 槽位定位，序言与 3.2.32 一致。 */
+    'linux-3.2.36-55723': { send: '6FC9520', recv: '3ACA140', resize: '' }
   }
 
   function qqVerKey () {
