@@ -1,0 +1,98 @@
+name: cd
+
+# main 每次提交滚动构建三平台包，覆盖更新 latest Release（不动版本号）。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: 构建 (linux-x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 编译 Linux 载荷
+        run: bash payload/native/build_linux.sh
+      - name: 打包
+        run: python3 tools/package.py --platform linux-x64 --version latest --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist/*.zip
+
+  build-windows:
+    name: 构建 (windows-x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 安装 zig 0.17.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '0.17.1'
+          New-Item -ItemType Directory -Force toolchain | Out-Null
+          $zip = "toolchain/zig-x86_64-windows-$ver.zip"
+          Invoke-WebRequest -Uri "https://ziglang.org/download/$ver/zig-x86_64-windows-$ver.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath toolchain -Force
+          Remove-Item $zip
+      - name: 编译旁挂载荷 dll
+        shell: bash
+        run: sh tools/build-payload.sh --no-check
+      - name: 编译 SSO hook 模块
+        shell: bash
+        run: |
+          python -m pip install --quiet pefile
+          sh tools/build-pkt.sh
+      - name: 打包
+        shell: bash
+        run: python tools/package.py --platform windows-x64 --version latest --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.zip
+
+  build-macos:
+    name: 打包 (macos-arm64 / macos-x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 打包
+        run: |
+          python3 tools/package.py --platform macos-arm64 --version latest --out-dir dist
+          python3 tools/package.py --platform macos-x64 --version latest --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.zip
+
+  release:
+    name: 更新 latest Release
+    needs: [build-linux, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 覆盖上传资产
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload latest dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create latest dist/*.zip --prerelease --title "FrishLuna latest" --notes "main 每次提交自动构建，覆盖更新" --repo "$GITHUB_REPOSITORY"
+          fi
