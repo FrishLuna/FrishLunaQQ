@@ -1,9 +1,11 @@
 name: cd
 
-# main 每次提交滚动构建三平台包，覆盖更新 latest Release（不动版本号）。
+# main 每次提交滚动构建三平台包，覆盖更新 latest Release；
+# v* tag 推送按 tag 版本打包并发正式版 Release（镜像由 docker-image 跟进）。
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -18,10 +20,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: 确定版本
+        id: ver
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            v="${GITHUB_REF_NAME#v}"
+            pj=$(node -p "require('./package.json').version")
+            if [ "$pj" != "$v" ]; then echo "tag 版本 $v 与 package.json $pj 不一致" >&2; exit 1; fi
+          else
+            v=latest
+          fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
       - name: 编译 Linux 载荷
         run: bash payload/native/build_linux.sh
       - name: 打包
-        run: python3 tools/package.py --platform linux-x64 --version latest --out-dir dist
+        run: python3 tools/package.py --platform linux-x64 --version "${{ steps.ver.outputs.v }}" --out-dir dist
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x64
@@ -35,6 +48,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: 确定版本
+        id: ver
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            v="${GITHUB_REF_NAME#v}"
+            pj=$(node -p "require('./package.json').version")
+            if [ "$pj" != "$v" ]; then echo "tag 版本 $v 与 package.json $pj 不一致" >&2; exit 1; fi
+          else
+            v=latest
+          fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
       - name: 安装 zig 0.17.1
         shell: pwsh
         run: |
@@ -55,7 +80,7 @@ jobs:
           sh tools/build-pkt.sh
       - name: 打包
         shell: bash
-        run: python tools/package.py --platform windows-x64 --version latest --out-dir dist
+        run: python tools/package.py --platform windows-x64 --version "${{ steps.ver.outputs.v }}" --out-dir dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
@@ -69,10 +94,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: 确定版本
+        id: ver
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            v="${GITHUB_REF_NAME#v}"
+            pj=$(node -p "require('./package.json').version")
+            if [ "$pj" != "$v" ]; then echo "tag 版本 $v 与 package.json $pj 不一致" >&2; exit 1; fi
+          else
+            v=latest
+          fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
       - name: 打包
         run: |
-          python3 tools/package.py --platform macos-arm64 --version latest --out-dir dist
-          python3 tools/package.py --platform macos-x64 --version latest --out-dir dist
+          python3 tools/package.py --platform macos-arm64 --version "${{ steps.ver.outputs.v }}" --out-dir dist
+          python3 tools/package.py --platform macos-x64 --version "${{ steps.ver.outputs.v }}" --out-dir dist
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -80,6 +116,7 @@ jobs:
 
   docker:
     name: 更新 GHCR 镜像
+    if: github.ref_type != 'tag'
     needs: [build-linux]
     runs-on: ubuntu-latest
     permissions:
@@ -114,7 +151,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    name: 更新 latest Release
+    name: 发布 Release
     needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
@@ -128,12 +165,20 @@ jobs:
           name: macos
           path: dist
           merge-multiple: true
-      - name: 覆盖上传资产
+      - name: 上传资产
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload latest dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+            else
+              gh release create "$GITHUB_REF_NAME" dist/*.zip --title "FrishLuna $GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+            fi
           else
-            gh release create latest dist/*.zip --prerelease --title "FrishLuna latest" --notes "main 每次提交自动构建，覆盖更新" --repo "$GITHUB_REPOSITORY"
+            if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload latest dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+            else
+              gh release create latest dist/*.zip --prerelease --title "FrishLuna latest" --notes "main 每次提交自动构建，覆盖更新" --repo "$GITHUB_REPOSITORY"
+            fi
           fi
