@@ -2,6 +2,7 @@ name: docker-image
 
 # 构建内置 QQ 的容器镜像并推到 GHCR。
 # 手动触发（指定已有 Release tag）或发布 Release 后自动跟一发。
+# CD 用 GITHUB_TOKEN 发的 Release 不触发本 workflow，tag 镜像由 cd.yml 的 docker job 直推。
 on:
   workflow_dispatch:
     inputs:
