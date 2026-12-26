@@ -78,6 +78,41 @@ jobs:
           name: macos
           path: dist/*.zip
 
+  docker:
+    name: 更新 GHCR 镜像
+    needs: [build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: docker/pkg
+      - name: 放置发布包
+        run: mv docker/pkg/FrishLuna-latest-linux-x64.zip docker/frishluna-linux-x64.zip
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: 规范镜像名
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}:latest" >> "$GITHUB_OUTPUT"
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: ./docker
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   release:
     name: 更新 latest Release
     needs: [build-linux, build-windows, build-macos]
