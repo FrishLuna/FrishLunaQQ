@@ -13,6 +13,7 @@ SIGN_URL="https://im.qq.com/http2rpc/gotrpc/noauth/trpc.qqntv2.urlsign.UrlSign/G
 key="x64DownloadUrl"
 [ "$ARCH_TAG" = "arm64" ] && key="armDownloadUrl"
 
+fetch_once() {
 # 1) 配置接口：linuxConfig.js 是 JS 字面量，抠出大括号 JSON 段解析
 deb_url="$(curl -fsSL -A "$UA" "$CONFIG_URL" | node -e '
 let s = ""; process.stdin.on("data", c => s += c).on("end", () => {
@@ -51,3 +52,12 @@ let s = ""; process.stdin.on("data", c => s += c).on("end", () => {
 # 4) 下载
 curl -fSL -A "$UA" --retry 3 --retry-delay 5 -o "$OUT" "$signed_url"
 echo "已下载：$OUT ($(wc -c < "$OUT") 字节)"
+}
+
+# 配置接口按地区负载均衡，同刻可能解析出尚未上线的版本导致 404，重试换版本
+for i in 1 2 3 4; do
+  if (fetch_once); then exit 0; fi
+  echo "第 $i 次获取失败，重试" >&2
+  sleep 3
+done
+exit 1
