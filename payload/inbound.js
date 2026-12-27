@@ -224,9 +224,43 @@
     if (el.structLongMsgElement) return { type: 'forward', data: { id: String(el.structLongMsgElement.resId || '') } }
     if (el.giphyElement) return { type: 'image', data: { file: String(el.giphyElement.url || ''), url: String(el.giphyElement.url || '') } }
     if (el.walletElement) return { type: 'text', data: { text: '[红包]' } }
+    /* 内联键盘（官方机器人消息按钮）：内核字段名见 wrapper 9.9.38-55723 的 JS 填充代码。
+       点击走 0x112E_1，按钮数据要原样留给下游（bot_appid/rows），不能只丢个 [按钮] */
+    if (el.inlineKeyboardElement) return { type: 'inline_keyboard', data: kbSegData(el.inlineKeyboardElement) }
     /* 灰条提示（撤回/入群/系统消息）不是用户内容，不转段 */
     if (el.grayTipElement) return null
     return null
+  }
+
+  function kbSegData (kb) {
+    var rows = Array.isArray(kb && kb.rows) ? kb.rows : []
+    var arr = function (v) { return Array.isArray(v) ? v.map(String) : [] }
+    return {
+      bot_appid: String(kb && kb.botAppid != null ? kb.botAppid : ''),
+      rows: rows.map(function (row) {
+        var btns = Array.isArray(row && row.buttons) ? row.buttons : []
+        return { buttons: btns.map(function (b) {
+          b = b || {}
+          return {
+            id: String(b.id != null ? b.id : ''),
+            label: String(b.label || ''),
+            visited_label: String(b.visitedLabel || ''),
+            style: Number(b.style) || 0,
+            type: Number(b.type) || 0,
+            click_limit: Number(b.clickLimit) || 0,
+            unsupport_tips: String(b.unsupportTips || ''),
+            data: String(b.data || ''),
+            at_bot_show_channel_list: b.atBotShowChannelList === true,
+            permission_type: Number(b.permissionType) || 0,
+            specify_role_ids: arr(b.specifyRoleIds),
+            specify_user_ids: arr(b.specifyUserIds || b.specifyTinyids),
+            is_reply: b.isReply === true,
+            enter: b.enter === true,
+            anchor: Number(b.anchor) || 0
+          }
+        }) }
+      })
+    }
   }
 
   /* 占位文本：一条消息就算全是媒体也要能上报，不许整条丢掉 */

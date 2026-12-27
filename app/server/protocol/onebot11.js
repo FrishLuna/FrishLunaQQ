@@ -89,6 +89,41 @@ function atSegmentOf (el, deps) {
   return { type: 'at', data: { qq: qq || 'all', uid: atNt || undefined, display: display || undefined } }
 }
 
+/** 内核 inlineKeyboardElement → OneBot 扩展段数据。
+    字段名与内核一致（REA 核对 wrapper 9.9.38-55723）：顶层 rows/botAppid/keyboardStyle，
+    按钮 id/label/visitedLabel/style/type/clickLimit/unsupportTips/data/atBotShowChannelList/
+    permissionType/specifyRoleIds/specifyTinyids/isReply/anchor/enter。 */
+export function keyboardSegmentData (kb) {
+  const rows = Array.isArray(kb && kb.rows) ? kb.rows : []
+  const arr = (v) => (Array.isArray(v) ? v.map(String) : [])
+  return {
+    bot_appid: String(kb && kb.botAppid != null ? kb.botAppid : ''),
+    rows: rows.map((row) => {
+      const btns = Array.isArray(row && row.buttons) ? row.buttons : []
+      return { buttons: btns.map((b) => {
+        b = b || {}
+        return {
+          id: String(b.id != null ? b.id : ''),
+          label: String(b.label || ''),
+          visited_label: String(b.visitedLabel || ''),
+          style: Number(b.style) || 0,
+          type: Number(b.type) || 0,
+          click_limit: Number(b.clickLimit) || 0,
+          unsupport_tips: String(b.unsupportTips || ''),
+          data: String(b.data || ''),
+          at_bot_show_channel_list: b.atBotShowChannelList === true,
+          permission_type: Number(b.permissionType) || 0,
+          specify_role_ids: arr(b.specifyRoleIds),
+          specify_user_ids: arr(b.specifyUserIds || b.specifyTinyids),
+          is_reply: b.isReply === true,
+          enter: b.enter === true,
+          anchor: Number(b.anchor) || 0
+        }
+      }) }
+    })
+  }
+}
+
 function kernelElementToSegment (el, deps) {
   if (!el || typeof el !== 'object') return null
   if (el.textElement && typeof el.textElement.content === 'string') {
@@ -183,6 +218,9 @@ function kernelElementToSegment (el, deps) {
     return { type: 'reply', data }
   }
   if (el.markdownElement) return { type: 'text', data: { text: String(el.markdownElement.content || '[Markdown]') } }
+  /* 内联键盘（官方机器人消息按钮）：内核字段名见 wrapper 9.9.38-55723 的 JS 填充代码。
+     点击走 0x112E_1，这里把按钮数据整段透出，供 click_inline_keyboard_button 使用 */
+  if (el.inlineKeyboardElement) return { type: 'inline_keyboard', data: keyboardSegmentData(el.inlineKeyboardElement) }
   // 兜底：报类型名，不静默丢
   const kind = UNSUPPORTED_PLACEHOLDER[Object.keys(el).find((k) => k.endsWith('Element')) || ''] || 'unknown'
   return { type: 'text', data: { text: `[${kind}]` } }
@@ -198,7 +236,7 @@ export function toMessageEvent (msg, deps) {
   if (!msg) return null
   const elements = msg.msgElements || msg.elements || []
   const message = elements.map((el) => kernelElementToSegment(el, deps)).filter(Boolean)
-  const RAW_LABEL = { image: '图片', record: '语音', video: '视频', file: '文件', json: '卡片', forward: '聊天记录', face: '表情', mface: '表情', dice: '骰子', rps: '猜拳' }
+  const RAW_LABEL = { image: '图片', record: '语音', video: '视频', file: '文件', json: '卡片', forward: '聊天记录', face: '表情', mface: '表情', dice: '骰子', rps: '猜拳', inline_keyboard: '按钮' }
   const raw = message.map((s) => s.type === 'text' ? s.data.text
     : s.type === 'at' ? `[CQ:at,qq=${s.data.qq}]`
     : s.type === 'reply' && s.data.text
@@ -219,6 +257,8 @@ export function toMessageEvent (msg, deps) {
       peer: String(isGroup ? (msg.peerUid || '') : (msg.senderUid || '')),
       chatType: isGroup ? 2 : 1
     }),
+    /* 内核消息序号：click_inline_keyboard_button 的 msg_seq 要它（不是 message_id） */
+    message_seq: Number(msg.msgSeq) || undefined,
     user_id: userQq,
     group_id: isGroup ? Number(msg.peerUid) : undefined,
     message,

@@ -420,6 +420,35 @@ function inboundElements (ev, text) {
           sourceMsgText: String(d.text || '')
         } })
         break
+      case 'inline_keyboard': {
+        /* 与 inbound.js 的 innerKeyboard 段对应：按键数据原样还原，字段名与内核一致后
+           onebot11.js 的 kernelElementToSegment 才能再转回 inline_keyboard 段 */
+        const rows = Array.isArray(d.rows) ? d.rows : []
+        out.push({ elementType: 0, inlineKeyboardElement: {
+          botAppid: String(d.bot_appid != null ? d.bot_appid : (d.botAppid != null ? d.botAppid : '')),
+          rows: rows.map((row) => ({ buttons: ((row && row.buttons) || []).map((b) => {
+            b = b || {}
+            return {
+              id: String(b.id != null ? b.id : ''),
+              label: String(b.label || ''),
+              visitedLabel: String(b.visited_label != null ? b.visited_label : (b.visitedLabel || '')),
+              style: Number(b.style) || 0,
+              type: Number(b.type) || 0,
+              clickLimit: Number(b.click_limit != null ? b.click_limit : b.clickLimit) || 0,
+              unsupportTips: String(b.unsupport_tips != null ? b.unsupport_tips : (b.unsupportTips || '')),
+              data: String(b.data || ''),
+              atBotShowChannelList: b.at_bot_show_channel_list === true || b.atBotShowChannelList === true,
+              permissionType: Number(b.permission_type != null ? b.permission_type : b.permissionType) || 0,
+              specifyRoleIds: (b.specify_role_ids || b.specifyRoleIds || []).map(String),
+              specifyTinyids: (b.specify_user_ids || b.specifyTinyids || []).map(String),
+              isReply: b.is_reply === true || b.isReply === true,
+              enter: b.enter === true,
+              anchor: Number(b.anchor) || 0
+            }
+          }) }))
+        } })
+        break
+      }
       default:
         break
     }

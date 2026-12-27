@@ -741,5 +741,36 @@ console.log('[15] at 约定一致性与反向 WS 关闭/重连')
   ok(/function reconnectClients[\s\S]{0,260}clearRevTimers\(\)/.test(ob15), '重连前清掉旧定时器')
   ok(/function stop[\s\S]{0,520}clearRevTimers\(\)/.test(ob15), '停止前清掉旧定时器')
 }
+console.log('[16] 内联键盘（官方机器人按钮）与点击参数')
+{
+  const fs16 = await import('node:fs')
+  const p16 = await import('node:path')
+  const u16 = await import('node:url')
+  const root16 = p16.join(p16.dirname(u16.fileURLToPath(import.meta.url)), '..')
+  const deps16 = { toOneBotId: () => 123, toQq: () => 10002, selfId: 10002 }
+  const kb16 = {
+    botAppid: '102000000',
+    rows: [{ buttons: [
+      { id: 'btn1', label: '放弃本竿', visitedLabel: '已放弃', style: 1, type: 1, clickLimit: 0, unsupportTips: '', data: 'giveup', atBotShowChannelList: false, permissionType: 2, specifyRoleIds: [], specifyTinyids: [], isReply: false, anchor: 0, enter: false },
+      { id: 'btn2', label: '我也来钓', visitedLabel: '', style: 2, type: 2, data: '/join' }
+    ] }]
+  }
+  const ev16 = ob11.toMessageEvent({ chatType: 2, peerUid: '987654321', senderUid: 'u_sender0000000000000000', msgId: '1234567890123456789', msgSeq: '5566', msgTime: 1700000000000, msgElements: [{ textElement: { content: '上钩了' } }, { inlineKeyboardElement: kb16 }] }, deps16)
+  const seg16 = ev16 && ev16.message.find((s) => s.type === 'inline_keyboard')
+  ok(!!seg16 && seg16.data.bot_appid === '102000000', 'inlineKeyboardElement → inline_keyboard 段且带 bot_appid')
+  ok(seg16 && seg16.data.rows[0].buttons[0].id === 'btn1' && seg16.data.rows[0].buttons[0].label === '放弃本竿' && seg16.data.rows[0].buttons[0].data === 'giveup', '按钮 id/label/data 保留')
+  ok(seg16 && seg16.data.rows[0].buttons[1].type === 2 && seg16.data.rows[0].buttons[1].style === 2, '按钮 type/style 保留')
+  ok(ev16 && ev16.message_seq === 5566, '事件带 message_seq（点击按钮要用）')
+  ok(ev16 && ev16.raw_message.includes('[按钮]'), 'raw_message 含 [按钮] 占位')
+  const ix16 = fs16.readFileSync(p16.join(root16, 'app/server/index.js'), 'utf8')
+  ok(/case 'inline_keyboard'/.test(ix16) && /inlineKeyboardElement: \{/.test(ix16), 'app 入站段能还原 inlineKeyboardElement')
+  const ib16 = fs16.readFileSync(p16.join(root16, 'payload/inbound.js'), 'utf8')
+  ok(/el\.inlineKeyboardElement\) return \{ type: 'inline_keyboard'/.test(ib16), 'payload 按键上报 inline_keyboard 段')
+  const ob16 = fs16.readFileSync(p16.join(root16, 'app/server/onebot-server.js'), 'utf8')
+  ok(/action === 'click_inline_keyboard_button'/.test(ob16), 'click_inline_keyboard_button action 已接')
+  const ex16 = fs16.readFileSync(p16.join(root16, 'app/server/extended.js'), 'utf8')
+  ok(/export async function clickInlineKeyboardButton/.test(ex16) && /oidb\(0x112e, 1/.test(ex16), '0x112E_1 点击请求已实现')
+  ok(/pv\(o, 3, appid\)[\s\S]{0,80}pv\(o, 4, seq\)[\s\S]{0,120}ps\(o, 5, bid[\s\S]{0,120}pv\(o, 8, g\)[\s\S]{0,40}pv\(o, 9, 1\)/.test(ex16), '0x112E_1 字段号：3 appid / 4 seq / 5 button / 8 group / 9=1')
+}
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
