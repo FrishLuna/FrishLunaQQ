@@ -1274,8 +1274,6 @@ export async function onebotCall ({ action, params } = {}) {
   }
 }
 
-undefined
-undefined
 export async function ssoRaw ({ cmd, hex } = {}) {
   try {
     const r = await call('sso_raw', { cmd, body_hex: hex }, 20000)
@@ -1298,8 +1296,8 @@ export async function run (op, args = {}, ctx = {}) {
   if (DEV_OPS.includes(op) && process.env.FL_DEV_EVAL !== '1') {
     return { ok: false, msg: '调试通道已关闭（需要时用 FL_DEV_EVAL=1 启动面板）' }
   }
-  const fn = OPS[op]
-  if (!fn) return { ok: false, msg: `实验台还没有 ${op} 这一项` }
+  const fn = Object.prototype.hasOwnProperty.call(OPS, op) ? OPS[op] : null
+  if (typeof fn !== 'function') return { ok: false, msg: `实验台还没有 ${op} 这一项` }
   const key = ctx && ctx.account ? ctx.account : null
   return als.run(key, () => fn(args || {}))
 }

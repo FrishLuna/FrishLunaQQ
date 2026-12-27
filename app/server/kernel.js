@@ -1110,12 +1110,21 @@ export async function callOn (key, action, params = {}, timeoutMs = 15000) {
     }, timeoutMs)
     const done = (v) => { cleanup(); resolve(v) }
     pending.set(my, { resolve: done, timer, chunks: {}, got: 0, pid: acct.pid })
+    let sent = false
     try {
-      acct.bridge.send({ cmd: 'op', name: t.name, args: t.args, seq: my })
+      sent = acct.bridge.send({ cmd: 'op', name: t.name, args: t.args, seq: my }) !== false
     } catch (e) {
+      sent = false
       pending.delete(my)
       clearTimeout(timer)
-      resolve({ ok: false, err: '消息连接发送失败：' + e.message, retcode: 1402 })
+      cleanup()
+      return resolve({ ok: false, err: '消息连接发送失败：' + e.message, retcode: 1402 })
+    }
+    if (!sent) {
+      pending.delete(my)
+      clearTimeout(timer)
+      cleanup()
+      return resolve({ ok: false, err: '消息连接不可写（请确认 QQ 端注入正常）', retcode: 1402 })
     }
   })
 }

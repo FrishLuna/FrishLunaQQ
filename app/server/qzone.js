@@ -772,7 +772,8 @@ function boOf (pic) {
     const tail = link.slice(at + 4)
     const cut = tail.search(/[&#]/)
     if (cut === 0) continue
-    return decodeURIComponent(cut < 0 ? tail : tail.slice(0, cut))
+    const raw = cut < 0 ? tail : tail.slice(0, cut)
+    try { return decodeURIComponent(raw) } catch { return raw }
   }
   return ''
 }

@@ -1058,7 +1058,7 @@ async function receiptViaHistory (groupId, md5, maxTries) {
           const els = typeof mine[k].elements === 'string' ? mine[k].elements : JSON.stringify(mine[k].elements || [])
           if (md5 && String(els).toLowerCase().includes(String(md5).toLowerCase())) {
             /* 映射键按账号前缀隔离：必须带上当前账号，多账号下同名内核 id 才不串 */
-            const obId = msgid.toOneBotId(String(mine[k].msgId), { peer: String(groupId), chatType: 2 })
+            const obId = msgid.toOneBotId(String(mine[k].msgId), { peer: String(groupId), chatType: 2, account: kernel.getSelfId() ? String(kernel.getSelfId()) : '' })
             return { message_id: obId, kernelId: String(mine[k].msgId) }
           }
         }
