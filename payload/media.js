@@ -1710,9 +1710,11 @@
 
   /** @人：TextElem{str, pbReserve: {3:type 4:uin 5:0 9:uid}}，type 1=全体 2=单人 */
   function atEl (o) {
-    var all = o.all === true || String(o.uin) === 'all' || Number(o.uin) === 0
+    var uid = String(o.uid || '')
+    /* 带真 uid 的 uin=0 是引用后的结构性静默 @（replyMentionEl），不是 @全体 */
+    var all = o.all === true || String(o.uin) === 'all' || (Number(o.uin) === 0 && !/^u_/.test(uid))
     var uin = all ? 0 : Number(o.uin) || 0
-    var uid = all ? 'all' : String(o.uid || '')
+    uid = all ? 'all' : uid
     var extra = cat(fUInt(3, all ? 1 : 2), fUInt(4, uin), fUInt(5, 0), fStr(9, uid))
     var text = o.text || (all ? '@全体成员 ' : '@' + (o.name || uin) + ' ')
     return fBytes(1, cat(fStr(1, text), fBytes(12, extra)))
@@ -1917,7 +1919,7 @@
      uidmap 拿；查不到就退回只带 uin 的形式，至少显示是对的。 */
   function fillAtUids (segs, peer) {
     var need = segs.filter(function (s) {
-      return s && s.type === 'at' && String(s.uin) !== 'all' && !s.uid
+      return s && s.type === 'at' && s.all !== true && String(s.uin) !== 'all' && !s.uid
     })
     if (!need.length) return Promise.resolve()
     /* 群成员表拿一次就够：uid 和显示名都能补上（没名字时 @ 会显示成 QQ 号） */

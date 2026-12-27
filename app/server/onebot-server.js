@@ -44,7 +44,13 @@ let eventFormat = 'v11'
 let revUrls = [] // 旧版反向 WS 原始行（兼容保留）
 let postUrls = [] // 旧版 HTTP 上报原始行（兼容保留）
 let postTargets = [] // 解析后的上报目标 [{url, token, qToken}]
-let revSocks = new Set() // global WebSocket 实例
+let revSocks = new Set() // 反向 WS 连接句柄
+/* 反向 WS 的 5 秒重连定时器：重连/停止时要能一并取消，否则旧实例继续重连 */
+const revTimers = new Set()
+function clearRevTimers () {
+  for (const t of revTimers) { try { clearTimeout(t) } catch {} }
+  revTimers.clear()
+}
 /** 反向 WS 连续失败次数（url → n）：只让第一次进「警告」，后续降级避免刷屏 */
 const revTries = new Map()
 /** HTTP 上报连续失败次数（url → n），降级策略同上 */
@@ -3394,6 +3400,7 @@ function connectReverse (entry) {
   const label = entryName ? entryName + ' ' : ''
   let dead = false
   let sock = null
+  let reconTimer = null
   let buf = Buffer.alloc(0)
   let handshaken = false
   let selfIdSent = null
@@ -3418,9 +3425,27 @@ function connectReverse (entry) {
     ownFmt,
     format: ownFmt || eventFormat,
     send: (line) => { if (sock && handshaken) sock.write(wsClientFrame(0x1, Buffer.from(String(line), 'utf8'))) },
-    _kick: () => { if (sock) { try { sock.end() } catch {} } }
+    _kick: () => { if (sock) { try { sock.end() } catch {} } },
+    /* 主动关闭并禁止再重连（改配置/停服务用）；_kick 只是断开，cleanup 会安排重连 */
+    close: () => {
+      dead = true
+      if (reconTimer) { clearTimeout(reconTimer); revTimers.delete(reconTimer); reconTimer = null }
+      revSocks.delete(api)
+      api.readyState = 0
+      if (sock) { try { sock.destroy() } catch {} sock = null }
+    }
   }
   revSocks.add(api)
+
+  function scheduleReconnect () {
+    if (!running || reconTimer) return
+    reconTimer = setTimeout(() => {
+      reconTimer = null
+      revTimers.delete(reconTimer)
+      if (running) connectReverse(e)
+    }, 5000)
+    revTimers.add(reconTimer)
+  }
 
   function cleanup (why) {
     if (dead) return
@@ -3441,7 +3466,7 @@ function connectReverse (entry) {
         if (n === 1) bus.warn('onebot', line)
         else bus.debug('onebot', line)
       }
-      setTimeout(() => { if (running) connectReverse(e) }, 5000)
+      scheduleReconnect()
     }
   }
 
@@ -3517,8 +3542,9 @@ function connectReverse (entry) {
     sock = secure ? tls.connect({ host: u.hostname, port, servername: u.hostname }) : net.connect({ host: u.hostname, port })
   } catch (e) {
     bus.warn('onebot', '反向 WS 连接失败 ' + maskUrl() + ': ' + (e && e.message ? e.message : e))
+    dead = true
     revSocks.delete(api)
-    if (running) setTimeout(() => { if (running) connectReverse(e) }, 5000)
+    scheduleReconnect()
     return
   }
   sock.setNoDelay(true)
@@ -3646,6 +3672,7 @@ function reconnectClients () {
   const olds = [...revSocks]
   revSocks.clear()
   for (const w of olds) { try { w.close() } catch {} }
+  clearRevTimers()
   for (const e of netWsClients) if (e.enable !== false) connectReverse(e)
 }
 
@@ -3761,6 +3788,7 @@ export function stop () {
   wsClients.clear()
   for (const w of revSocks) { try { w.close() } catch {} }
   revSocks.clear()
+  clearRevTimers()
   kernel.events.off('message', onKernelMessage)
   kernel.events.off('notice', onKernelNotice)
   for (const l of listeners) { try { l.srv.close() } catch {} }

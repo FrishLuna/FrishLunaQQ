@@ -250,7 +250,7 @@
   }
 
   function elemAt (seg, selfUid) {
-    var isAll = seg.uid === 'all' || Number(seg.uin) === 0
+    var isAll = seg.all === true || seg.uid === 'all' || String(seg.uin) === 'all' || Number(seg.uin) === 0
     var reserve = mentionReserve(isAll, Number(seg.uin) || 0, seg.uid)
     var text = seg.text || (isAll ? '@全体成员 ' : '@' + (seg.name || seg.uin || '') + ' ')
     return elemText(text, reserve)

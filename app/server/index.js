@@ -360,9 +360,11 @@ function inboundElements (ev, text) {
       case 'text':
         out.push({ elementType: 1, textElement: { content: String(d.text || ''), atType: 0, atUid: '', atTinyId: '', atNtUid: '' } })
         break
-      case 'at':
-        out.push({ elementType: 1, textElement: { content: String(d.qq) === 'all' ? '@全体成员' : '@' + d.qq, atType: String(d.qq) === 'all' ? 2 : 1, atUid: '', atTinyId: '', atNtUid: String(d.qq) } })
+      case 'at': {
+        const isAll = String(d.qq) === 'all'
+        out.push({ elementType: 1, textElement: { content: isAll ? '@全体成员' : '@' + d.qq, atType: isAll ? 1 : 2, atUid: isAll ? '0' : String(d.qq), atTinyId: '', atNtUid: isAll ? 'all' : '' } })
         break
+      }
       case 'image':
         out.push({ elementType: 2, picElement: { url: String(d.url || d.file || ''), sourcePath: String(d.file || ''), md5HexStr: String(d.md5 || '') } })
         break
