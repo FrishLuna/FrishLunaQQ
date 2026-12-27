@@ -298,8 +298,8 @@ export const file = DB_FILE
 export function senderNickOf (who, peer) {
   const key = String(who || '')
   if (!key) return ''
+  if (!load()) return ''
   try {
-    const db = ensure()
     const row = peer
       ? db.prepare("SELECT sender_nick FROM messages WHERE sender_uin = ? AND peer = ? AND sender_nick != '' ORDER BY time DESC LIMIT 1").get(key, String(peer))
       : db.prepare("SELECT sender_nick FROM messages WHERE sender_uin = ? AND sender_nick != '' ORDER BY time DESC LIMIT 1").get(key)

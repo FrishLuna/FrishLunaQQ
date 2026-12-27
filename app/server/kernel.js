@@ -5,7 +5,7 @@ import { bridge } from './accounts.js'
 import * as msgid from './msgid.js'
 import * as uidmap from './uidmap.js'
 import * as store from './store.js'
-import { toMessageEvent, toRecallEvent } from './protocol/onebot11.js'
+import { toMessageEvent, toRecallEvent, toPokeEvent } from './protocol/onebot11.js'
 import * as voice from './voice.js'
 import { isRemoteRef, materializeMedia, cleanupTempFiles } from './media-ref.js'
 

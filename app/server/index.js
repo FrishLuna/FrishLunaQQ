@@ -879,7 +879,7 @@ let loginFails = 0
 let loginLockUntil = 0
 
 function createServer () {
-  return http.createServer(async (req, res) => {
+  const handle = async (req, res) => {
     const url = req.url || '/'
     const p = url.split('?')[0]
     const method = req.method || 'GET'
@@ -1394,7 +1394,8 @@ function createServer () {
     if (p.startsWith('/api/plugins/')) {
       const m = /^\/api\/plugins\/([^/]+)(?:\/(enable|disable|reload|uninstall|config))?$/.exec(p)
       if (m) {
-        const id = decodeURIComponent(m[1])
+        let id
+        try { id = decodeURIComponent(m[1]) } catch { return json(res, 400, { ok: false, error: '插件 ID 编码不合法' }) }
         const act = m[2] || ''
         if (act === 'config' && method === 'GET') {
           const item = plugins.list().find((x) => x.id === id)
@@ -1422,6 +1423,16 @@ function createServer () {
 
     if (plugins.serveAsset(res, p)) return
     serveStatic(req, res, p)
+  }
+  /* 畸形 URL / 解码异常只回 500，不让整个请求悬着变成 unhandledRejection */
+  return http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      try { bus.error('http', '请求处理异常：' + (e && e.stack ? e.stack : e)) } catch {}
+      try {
+        if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
+        if (!res.writableEnded) res.end('internal error')
+      } catch {}
+    })
   })
 }
 

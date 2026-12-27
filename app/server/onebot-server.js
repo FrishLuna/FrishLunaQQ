@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import * as kernel from './kernel.js'
 import * as bus from './bus.js'
+import * as uidmap from './uidmap.js'
 import { toQq, resolve as resolveUid } from './uidmap.js'
 import * as msgid from './msgid.js'
 import * as qzone from './qzone.js'
@@ -3276,7 +3277,11 @@ function readBody (req, limit = 16 << 20) {
 
 function upgradeHandler (entry) {
   const handler = function (req, sock, head) {
-    const url = new URL(req.url, 'http://localhost')
+    let url
+    try { url = new URL(req.url, 'http://localhost') } catch {
+      try { sock.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n') } catch {}
+      sock.destroy(); return
+    }
     if (crossSite(req)) {
       sock.write('HTTP/1.1 403 Forbidden\r\n\r\n'); sock.destroy(); return
     }
@@ -3642,11 +3647,12 @@ function reconnectClients () {
 /* OneBot API 的 HTTP 请求处理器（按连接的专用令牌鉴权） */
 function apiRequestHandler (entry) {
   return async (req, res) => {
-    const url = new URL(req.url, 'http://localhost')
     const fail = (code, retcode, msg) => {
       res.writeHead(code, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ status: 'failed', retcode, data: null, message: msg }))
     }
+    let url
+    try { url = new URL(req.url, 'http://localhost') } catch { return fail(400, 1400, '请求路径不合法') }
     if (req.method !== 'POST') return fail(405, 1405, '仅支持 POST')
     if (crossSite(req)) return fail(403, 1403, '拒绝跨站请求')
     if (!authOk(req, url, entry && entry.token)) return fail(401, 1403, '鉴权失败')

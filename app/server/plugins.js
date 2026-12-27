@@ -435,7 +435,9 @@ export async function handleExt (req, res, urlPath, body) {
   const slash = rest.indexOf('/')
   const id = slash < 0 ? rest : rest.slice(0, slash)
   const sub = slash < 0 ? '/' : rest.slice(slash)
-  const entry = registry.get(decodeURIComponent(id))
+  let pid
+  try { pid = decodeURIComponent(id) } catch { return { code: 400, body: { ok: false, error: '插件 ID 编码不合法' } } }
+  const entry = registry.get(pid)
   if (!entry || !entry.loaded) return { code: 404, body: { ok: false, error: '插件未加载' } }
   const method = req.method || 'GET'
   const hit = (entry.routes || []).find((r) => r.method === method && r.path === sub)
@@ -464,14 +466,17 @@ export async function handleExt (req, res, urlPath, body) {
 /* 扩展页面 / 静态资源：/plugin/<id>/page/*、/plugin/<id>/files/* */
 export function serveAsset (res, urlPath) {
   if (!urlPath.startsWith('/plugin/')) return false
+  const bad = () => { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('bad request'); return true }
   const rest = urlPath.slice('/plugin/'.length)
   const parts = rest.split('/')
-  const id = decodeURIComponent(parts[0] || '')
+  let id
+  try { id = decodeURIComponent(parts[0] || '') } catch { return bad() }
   const kind = parts[1]
   const entry = registry.get(id)
   if (!entry || !entry.loaded) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('not found'); return true }
   if (kind === 'page') {
-    const pagePath = decodeURIComponent(parts.slice(2).join('/'))
+    let pagePath
+    try { pagePath = decodeURIComponent(parts.slice(2).join('/')) } catch { return bad() }
     const page = (entry.pages || []).find((p) => p.path === pagePath)
     if (!page || !page.htmlFile) { res.writeHead(404); res.end('not found'); return true }
     const abs = path.join(entry.dir, page.htmlFile)
@@ -484,7 +489,8 @@ export function serveAsset (res, urlPath) {
     return true
   }
   if (kind === 'files') {
-    const rel = decodeURIComponent(parts.slice(2).join('/'))
+    let rel
+    try { rel = decodeURIComponent(parts.slice(2).join('/')) } catch { return bad() }
     const abs = path.join(entry.dir, rel)
     if (path.relative(entry.dir, abs).split(path.sep).includes('..')) { res.writeHead(403); res.end('forbidden'); return true }
     fs.readFile(abs, (err, data) => {

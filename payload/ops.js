@@ -1501,7 +1501,7 @@
   function dirSnapshot () {
     var out = []
     for (var k in dirState.groups) {
-      if (dirState.groups.hasOwnProperty(k)) out.push(dirState.groups[k])
+      if (Object.prototype.hasOwnProperty.call(dirState.groups, k)) out.push(dirState.groups[k])
     }
     return out
   }
@@ -1864,9 +1864,6 @@
   }
 
   function legacyGroupMembers (a) {
-    var gs = svc('getGroupService')
-    var code = String((a && a.id) || '')
-    if (!code) throw new Error('缺少群号')
     var gs = svc('getGroupService')
     var code = String((a && a.id) || '')
     if (!code) throw new Error('缺少群号')
@@ -2752,6 +2749,9 @@
     return rows.join('\n')
   }
 
+  /* 第二段 IIFE 只能拿到 globalThis，公共工具从这里传出去 */
+  globalThis.__fl_ops_util = { emit: emit, needSession: needSession, svc: svc, list: list, nativeHookMod: nativeHookMod }
+
   try { __fl_emit(JSON.stringify({ evt: 'ops-ready', n: globalThis.__fl_ops_meta.length })) } catch (e) {}
 })();
 
@@ -2770,6 +2770,14 @@
   if (globalThis.__fl_ops && globalThis.__fl_ops.groupSpace) return
   var OPS = globalThis.__fl_ops
   if (!OPS) return
+
+  /* 第一段 IIFE 的工具不可跨函数作用域，经 __fl_ops_util 转接 */
+  var U = globalThis.__fl_ops_util || {}
+  function emit (o) { return U.emit && U.emit(o) }
+  function needSession () { return U.needSession() }
+  function svc (g) { return U.svc(g) }
+  function list (x) { return U.list(x) }
+  function nativeHookMod () { return U.nativeHookMod() }
 
   /* 给可能挂死的 Promise 上闸：到点没回就明确报「内核没回」，不假装成功 */
   function withTimeout (p, label, ms) {
