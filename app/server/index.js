@@ -592,9 +592,12 @@ async function onInbound (ev) {
   const text = String(ev.text || '')
   const who = String(ev.uin || ev.senderUid || '?')
   /* 显示名：群名片/昵称 → uidmap 反查的 QQ 号 → 原始 uid（内核只给 u_ 内部号时的兜底） */
+  const nickUid = String(ev.senderUid || '')
+  /* messages 表按 QQ 号存 sender_uin；senderUid 是 u_ 内部号时先换算，查不到再退回原值 */
+  const nickKey = String(uidmap.toQq(nickUid) || ev.uin || nickUid)
   const shown = String(ev.nick || '').trim() ||
-    (store.senderNickOf(String(ev.senderUid || ''), String((ev.chat && ev.chat.id) || '')) ||
-    (uidmap.toQq(String(ev.senderUid || '')) || who))
+    (store.senderNickOf(nickKey, String((ev.chat && ev.chat.id) || '')) ||
+    (uidmap.toQq(nickUid) || who))
   const isGroup = !!(ev.chat && ev.chat.type === 'group')
   const where = isGroup ? `群 ${ev.chat.id}` : `私聊 ${who}`
   /* 群消息顺手记下「群号 ↔ 群名」，给实验台的群号下拉用（内核群列表常为空） */

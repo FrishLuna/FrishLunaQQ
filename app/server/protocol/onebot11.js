@@ -359,11 +359,12 @@ export function toKernelElements (message) {
         out.push({ elementType: 1, textElement: { content: String(d.text), atType: 0, atUid: '', atTinyId: '', atNtUid: '' } })
         break
       case 'at': {
+        /* 内核口径：atType=1 → @全体（atUid=0）；atType=2 → @指定某人（atUid 才是真 QQ 号） */
         if (String(d.qq) === 'all') {
-          out.push({ elementType: 1, textElement: { content: '@全体成员', atType: 2, atUid: '', atTinyId: '', atNtUid: '' } })
+          out.push({ elementType: 1, textElement: { content: '@全体成员', atType: 1, atUid: '0', atTinyId: '', atNtUid: 'all' } })
         } else {
           if (!/^\d{5,12}$/.test(String(d.qq))) throw new Error('at 段的 qq 必须是 5~12 位纯数字')
-          out.push({ elementType: 1, textElement: { content: '@' + d.qq, atType: 1, atUid: '', atTinyId: '', atNtUid: String(d.qq) } })
+          out.push({ elementType: 1, textElement: { content: '@' + d.qq, atType: 2, atUid: String(d.qq), atTinyId: '', atNtUid: '' } })
         }
         break
       }

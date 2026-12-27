@@ -118,7 +118,7 @@
         var _atUid = String(t.atUid != null ? t.atUid : (t.uin != null ? t.uin : ''))
         var _atNt = String(t.atNtUid != null ? t.atNtUid : (t.uid != null ? t.uid : ''))
         var _disp = String(t.content || '').replace(/^@/, '')
-        var _isAll = _atUid === 'all' || _atNt === 'all' || String(t.content || '').indexOf('@全体成员') >= 0
+        var _isAll = Number(t.atType) === 1 || _atUid === 'all' || _atNt === 'all' || String(t.content || '').indexOf('@全体成员') >= 0
         if (_isAll) return { type: 'at', data: { qq: 'all', display: _disp || undefined } }
         /* [AT-QQ-1212] 原来优先发 atNtUid（u_xxx 内部号）且把 atType=2 当成 @全体，
            下游判断 at.qq === 本号 QQ 永远不成立 → 群里 @ 机器人一律不响应。atUid 才是真 QQ 号。 */
@@ -259,7 +259,7 @@
       r.text = el.textElement.content
     } else if (el.atElement) {
       var u = String(el.atElement.atNtUid || el.atElement.uid || el.atElement.atUid || '')
-      r.text = (u === 'all' || el.atElement.atType === 2) ? '@全体成员' : '@' + u
+      r.text = (u === 'all' || el.atElement.atType === 1) ? '@全体成员' : '@' + u
     } else if (el.faceElement) {
       r.text = '[表情]'
     } else if (el.marketFaceElement) {

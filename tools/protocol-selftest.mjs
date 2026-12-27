@@ -64,7 +64,9 @@ console.log('[3] onebot11 转换')
 {
   const segs = ob11.toKernelElements([{ type: 'text', data: { text: 'hi' } }, { type: 'at', data: { qq: 'all' } }, { type: 'face', data: { id: 74 } }])
   ok(segs.length === 3 && segs[0].textElement.content === 'hi', 'text/at/face 转换')
-  ok(segs[1].textElement.atType === 2, '@全体 atType=2')
+  ok(segs[1].textElement.atType === 1, '@全体 atType=1')
+  const atOne = ob11.toKernelElements([{ type: 'at', data: { qq: '10002' } }])[0].textElement
+  ok(atOne.atType === 2 && atOne.atUid === '10002', '@指定某人 atType=2 / atUid=QQ')
   let threw = false
   try { ob11.toKernelElements([{ type: 'image', data: { file: 'x.png' } }]) } catch (e) { threw = /暂不支持/.test(e.message) }
   ok(threw, 'image 段显式抛错（不伪装成文本）')

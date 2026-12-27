@@ -731,7 +731,7 @@ function elemAtSegment (e) {
   const atNt = String(t.atNtUid ?? t.uid ?? '')
   const content = String(t.content || t.displayId || '')
   /* atType 的取值语义与发送侧约定不一致（库里单人 @ 也会是 2），不能拿它判「全体」 */
-  const isAll = atUid === 'all' || atNt === 'all' || content.indexOf('@全体成员') >= 0
+  const isAll = atType === 1 || atUid === 'all' || atNt === 'all' || content.indexOf('@全体成员') >= 0
   const hasAt = isAll || atType > 0 || (atUid && atUid !== '0') || (atNt && atNt !== '0')
   if (!hasAt) return null
   const display = content.replace(/^@/, '')
@@ -3491,7 +3491,12 @@ function connectReverse (entry) {
   }
 
   function drain () {
-    const { frames, rest } = wsParse(buf)
+    let parsed
+    try { parsed = wsParse(buf, false) } catch (e) {
+      cleanup('服务端帧不合法：' + String((e && e.message) || e))
+      return
+    }
+    const { frames, rest } = parsed
     buf = rest
     for (const f of frames) {
       if (f.opcode === 8) { cleanup('对端关闭'); return }
