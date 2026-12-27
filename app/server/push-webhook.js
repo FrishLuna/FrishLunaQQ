@@ -98,20 +98,24 @@ function post (body) {
 async function pump () {
   if (pumping) return
   pumping = true
-  while (queue.length) {
-    const item = queue.shift()
-    let body
-    try { body = JSON.stringify({ type: item.t, data: item.d, ts: Date.now() }) } catch { stat.dropped++; continue }
-    let ok = false
-    for (let i = 0; i < MAX_RETRY; i++) {
-      ok = await post(body)
-      if (ok) break
-      await new Promise((r) => setTimeout(r, 500 * (1 << i)))
+  try {
+    while (queue.length) {
+      const item = queue.shift()
+      let body
+      try { body = JSON.stringify({ type: item.t, data: item.d, ts: Date.now() }) } catch { stat.dropped++; continue }
+      let ok = false
+      for (let i = 0; i < MAX_RETRY; i++) {
+        ok = await post(body)
+        if (ok) break
+        await new Promise((r) => setTimeout(r, 500 * (1 << i)))
+      }
+      if (ok) stat.sent++
+      else stat.failed++   /* 重试用尽就丢，绝不无限重试 */
     }
-    if (ok) stat.sent++
-    else stat.failed++   /* 重试用尽就丢，绝不无限重试 */
+  } finally {
+    pumping = false
   }
-  pumping = false
+  if (queue.length) pump()
 }
 
 export function status () {

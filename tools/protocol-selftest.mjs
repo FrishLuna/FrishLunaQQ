@@ -633,6 +633,8 @@ console.log('[11] 媒体 rkey 类型推断（silk 语音不能签成图片）')
   ok(/function kindOf/.test(src), 'media-dl 有 kindOf')
   ok(/\|amr\|silk\|slk\|/.test(src), 'extOf 认 .silk（QQ 语音真实后缀）')
   ok(/downloadTo \(signedUrl, \{ name, ext, kind/.test(src), 'downloadTo 接受 kind')
+  ok(/const mayBeRkey = isQQMediaHost\(signedUrl\)/.test(src), 'downloadTo 失效 rkey 自愈按媒体域名判定')
+  ok(/toString\('ascii', 0, 5\) === '#!AMR'/.test(src), 'sniffExt 按 5 字节魔数识别 AMR')
   ok(/const kind = kindOf\(url\)/.test(src), 'downloadFile 按后缀推 kind')
   const extOf = (u) => { const m = String(u || '').match(/\.(jpe?g|png|gif|webp|bmp|mp4|amr|silk|slk|mp3|sil|wav)(?:[?&]|$)/i); return m ? m[1].toLowerCase() : '' }
   const kindOf = (url, ext) => { const e = String(ext || extOf(url, '') || '').toLowerCase(); if (e === 'mp4') return 'video'; if (['amr', 'silk', 'slk', 'sil', 'mp3', 'wav'].includes(e)) return 'record'; return 'image' }

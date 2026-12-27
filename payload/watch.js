@@ -375,7 +375,7 @@
     if (QUIET.test(name)) return
 
     /* 在线设备列表推送：ms.getOnLineDev() 触发后走这里 */
-    if (/^onOnlineDev(L|ist)Updated$/i.test(name)) {
+    if (/^onOnlineDev(?:ice)?ListUpdated$/i.test(name)) {
       try {
         var dv = args[0]
         globalThis.__fl_online_dev = {

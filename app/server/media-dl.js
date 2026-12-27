@@ -222,8 +222,9 @@ function sniffExt (buf) {
   if (buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50) return 'png'
   if (buf.length > 6 && buf.toString('ascii', 0, 3) === 'GIF') return 'gif'
   if (buf.length > 12 && buf.toString('ascii', 4, 8) === 'ftyp') return 'mp4'
-  if (buf.length > 6 && buf.toString('ascii', 0, 6) === '#!AMR') return 'amr'
-  if (buf.length > 5 && buf.toString('ascii', 0, 5) === '#!SIL') return 'sil'
+  if (buf.length > 4 && buf.toString('ascii', 0, 5) === '#!AMR') return 'amr'
+  if (buf.length > 4 && buf.toString('ascii', 0, 5) === '#!SIL') return 'sil'
+  if (buf.length > 5 && buf[0] === 0x02 && buf.toString('ascii', 1, 6) === '#!SIL') return 'sil'
   return ''
 }
 
@@ -254,7 +255,7 @@ export async function downloadTo (signedUrl, { name, ext, kind, isGroup = true }
        别用「rkey 拉不到」把真实错误盖掉 */
     if (!res.ok && attempt === 0) {
       const text = await res.text().catch(() => '')
-      const mayBeRkey = urlNeedsRkey(signedUrl) &&
+      const mayBeRkey = isQQMediaHost(signedUrl) &&
         (res.status === 403 || res.status === 404 || /invalid rkey|retcode.*-5503010/i.test(text))
       if (mayBeRkey) {
         try {
@@ -462,7 +463,9 @@ export async function getMedia ({ file, url, msg_id, group_id, user_id, file_id,
   /* 双路：QQ 本地已落盘的直接拷（零网络开销）；no_local=true 强制走 CDN */
   if (hasLocal) {
     fs.mkdirSync(MEDIA_DIR, { recursive: true })
-    const fname = (meta.md5 || path.basename(meta.sourcePath, path.extname(meta.sourcePath))) + path.extname(meta.sourcePath) || 'media.bin'
+    const srcExt = path.extname(meta.sourcePath)
+    const srcBase = String(meta.md5 || path.basename(meta.sourcePath, srcExt) || 'media').replace(/[\\/:*?"<>|]/g, '_')
+    const fname = (srcBase + srcExt) || 'media.bin'
     const fp = path.join(MEDIA_DIR, fname)
     fs.copyFileSync(meta.sourcePath, fp)
     const signed = raw
