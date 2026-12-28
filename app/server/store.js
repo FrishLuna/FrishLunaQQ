@@ -136,8 +136,8 @@ export function recentMsgIds (limit = 4096) {
 export function findMsgIdMeta (kernelId) {
   if (!load()) return null
   try {
-    const r = db.prepare('SELECT peer, chat_type AS chatType, account FROM msgids WHERE kernel_id = ? ORDER BY id DESC LIMIT 1')
-      .get(String(kernelId || ''))
+    const r = db.prepare("SELECT peer, chat_type AS chatType, account FROM msgids WHERE kernel_id = ? OR kernel_id LIKE '%:' || ? ORDER BY id DESC LIMIT 1")
+      .get(String(kernelId || ''), String(kernelId || ''))
     return r ? { peer: String(r.peer || ''), chatType: Number(r.chatType) || 1, account: String(r.account || '') } : null
   } catch { return null }
 }
@@ -235,11 +235,29 @@ export function recentPeers (limit = 30) {
 export function saveEvent (account, type, payload) {
   if (!load()) return false
   try {
+    const s = payload ? slimJson(payload, 8000, 1500) : ''
     db.prepare('INSERT INTO events(account, type, at, payload) VALUES(?,?,?,?)')
-      .run(String(account || ''), String(type || ''), Date.now(),
-        payload ? JSON.stringify(payload).slice(0, 4000) : '')
+      .run(String(account || ''), String(type || ''), Date.now(), s)
     return true
   } catch { return false }
+}
+
+/* 超长 payload 按字段裁剪并保持合法 JSON，避免整串截断后无法解析 */
+function slimJson (payload, maxLen, fieldMax) {
+  const s = JSON.stringify(payload)
+  if (!s || s.length <= maxLen) return s
+  const slim = {}
+  for (const k of Object.keys(payload || {})) {
+    const v = payload[k]
+    let sv = ''
+    try { sv = typeof v === 'string' ? v : JSON.stringify(v) } catch { sv = '' }
+    slim[k] = sv && sv.length > fieldMax ? (typeof v === 'string' ? sv.slice(0, fieldMax) : undefined) : v
+    if (slim[k] === undefined) delete slim[k]
+  }
+  slim.__truncated = true
+  const out = JSON.stringify(slim)
+  if (out.length <= maxLen) return out
+  return JSON.stringify({ __truncated: true, text: String((payload && payload.text) || '').slice(0, fieldMax) })
 }
 
 /** 事件流水查询（面板「事件」页 / 排障用）

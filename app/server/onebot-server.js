@@ -1764,8 +1764,10 @@ async function handleActionInner (action, params, echo) {
       let chatType = params.group_id !== undefined ? 2 : 1
       let peer = String(params.group_id ?? params.user_id ?? '')
       if (!/^\d{15,}$/.test(raw)) {
-        const meta = store.findMsgIdMeta(raw)
-        if (meta && meta.peer) { kid = meta.kid || raw; chatType = meta.chatType; peer = meta.peer }
+        const km = msgid.toKernelId(raw)
+        const m = msgid.metaOf(raw)
+        if (km) kid = km
+        if (m && m.peer) { chatType = Number(m.chatType) || chatType; peer = m.peer }
       }
       const r = await kernel.call('get_msg', { message_id: kid, group_id: chatType === 2 ? peer : undefined, user_id: chatType === 2 ? undefined : peer }, 20000)
       if (!r.ok) return base('failed', 1500, null, r.err || '取消息失败')
