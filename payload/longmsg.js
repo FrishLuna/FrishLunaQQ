@@ -497,11 +497,16 @@
       if (seg) segs.push(seg)   /* null = 伴生标记，不当独立段 */
     }
     var fwd = one(head, 7) ? rd(one(head, 7)) : {}
+    var src = one(head, 8) ? rd(one(head, 8)) : {}
     var nm = bytesToStr(one(fwd, 5))
-    /* 服务器回执的 friendName 常被改写为空 —— 用 uin 兜底，别让卡片显示空白 */
-    if (!nm) nm = firstNum(head, 1) ? String(firstNum(head, 1)) : ''
+    /* 跨群转发时 field1 是服务端内部映射号（查无此人），真实来源在 field8：1=uin、4=昵称；
+       字段缺失才回退 field1 */
+    var srcUin = firstNum(src, 1)
+    var uin = srcUin || firstNum(head, 1)
+    var srcName = bytesToStr(one(src, 4))
+    if (!nm) nm = srcName || (uin ? String(uin) : '')
     return {
-      uin: firstNum(head, 1),
+      uin: uin,
       name: nm,
       time: firstNum(ch, 6),
       segments: segs,
