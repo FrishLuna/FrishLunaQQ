@@ -242,7 +242,6 @@ export function saveEvent (account, type, payload) {
   } catch { return false }
 }
 
-/* 超长 payload 按字段裁剪并保持合法 JSON，避免整串截断后无法解析 */
 function slimJson (payload, maxLen, fieldMax) {
   const s = JSON.stringify(payload)
   if (!s || s.length <= maxLen) return s
