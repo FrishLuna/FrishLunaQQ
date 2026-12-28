@@ -109,9 +109,11 @@
   function num (fields, f) { var v = one(fields, f); return typeof v === 'number' ? v : 0 }
   function str (fields, f) {
     var v = one(fields, f)
-    if (!v) return ''
-    if (typeof Buffer !== 'undefined') return Buffer.from(v).toString('utf8')
-    return String.fromCharCode.apply(null, v)
+    if (v === null || v === undefined || v === 0) return ''
+    if (typeof v === 'number' || typeof v === 'string') return String(v)
+    if (typeof Buffer !== 'undefined' && typeof Buffer.isBuffer === 'function' && Buffer.isBuffer(v)) return v.toString('utf8')
+    if (typeof Buffer !== 'undefined' && v && typeof v.length === 'number' && typeof v !== 'string') return Buffer.from(v).toString('utf8')
+    return String(v)
   }
 
   /* 裸包收发（Buffer 通道，同 media.js sso()） */

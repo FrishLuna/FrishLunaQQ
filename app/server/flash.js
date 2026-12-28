@@ -1113,6 +1113,7 @@ export async function groupFileRename ({ group, file_id: fileId, new_name: newNa
 function bytesStr (v) {
   if (v == null) return ''
   if (typeof v === 'string') return v
+  if (typeof v === 'bigint' || typeof v === 'number') return String(v)
   return Buffer.from(v).toString('utf8')
 }
 

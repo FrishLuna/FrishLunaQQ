@@ -815,6 +815,10 @@ function serveStatic (req, res, urlPath) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
     return res.end('invalid URL encoding')
   }
+  if (rel.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+    return res.end('invalid path')
+  }
   if (rel === '/' || rel === '') rel = '/index.html'
   /* 首次运行还没设置令牌：面板页一律先送回登录页，走完设置再进来 */
   if (rel === '/index.html' && auth.isBootstrap()) {
