@@ -3118,9 +3118,22 @@ async function handleActionInner (action, params, echo) {
       /* 历史回 {messages: [...]}，空历史也给空数组不报错 */
       data = { messages: shapeRead(action, data, params) }
     } else if (action === 'get_forward_msg') {
-      /* 合并转发内容：payload 回 {resId, nodes:[{uin,name,time,segments,text}]}，
-         包成 OneBot 口径 {messages: [...]} */
-      const nodes = Array.isArray(data) ? data : (data && data.nodes) || []
+      /* 合并转发内容：payload 回 {resId, nodes:[{uin,name,time,segments,text}]}。
+         补 OneBot 标准 sender/message 字段，同时保留旧键兼容已有调用方 */
+      const rawNodes = Array.isArray(data) ? data : (data && data.nodes) || []
+      const nodes = rawNodes.map((n) => {
+        if (!n || typeof n !== 'object') return n
+        const segs = Array.isArray(n.segments) && n.segments.length
+          ? n.segments
+          : (n.text ? [{ type: 'text', data: { text: String(n.text) } }] : [])
+        const uid = num(n.uin)
+        return {
+          ...n,
+          sender: { user_id: uid, nickname: String(n.name || '') },
+          message: segs,
+          raw_message: String(n.text || '')
+        }
+      })
       data = { messages: nodes, res_id: data && data.resId }
     } else if (action.startsWith('send_')) {
       // 发送类把 int32 message_id 与 raw 回显都给出去。

@@ -108,7 +108,19 @@
     7: 'reply', 8: 'file', 10: 'ark', 11: 'forward', 14: 'markdown'
   }
 
-  /* 元素 -> OneBot11 段（与 app/server/protocol/onebot11.js 的 kernelElementToSegment 对齐）。
+  /* 卡片正文只认 bytesData（toJson 是旧字段，可能是空或字节数组） */
+  function cardPayload (a) {
+    if (!a) return ''
+    var b = a.bytesData
+    if (typeof b === 'string' && b) return b
+    if (b && typeof Buffer !== 'undefined' && typeof b.length === 'number') {
+      try { return Buffer.from(b).toString('utf8') } catch (e) {}
+    }
+    if (typeof a.toJson === 'string' && a.toJson) return a.toJson
+    return ''
+  }
+
+  /* 元素 → OneBot11 段（与 app/server/protocol/onebot11.js 的 kernelElementToSegment 对齐）。
      上报事件除了给人看的 text，还带这份结构，下游才能真正拿到图片/语音/视频。 */
   function elToSegment (el) {
     if (!el) return null
@@ -180,7 +192,8 @@
     if (el.fileElement) {
       return { type: 'file', data: { file_id: String(el.fileElement.fileId != null ? el.fileElement.fileId : ''), name: String(el.fileElement.fileName || '') } }
     }
-    if (el.arkElement) return { type: 'json', data: { data: String(el.arkElement.toJson || el.arkElement.bytesData || '') } }
+    if (el.arkElement) return { type: 'json', data: { data: cardPayload(el.arkElement) } }
+    if (el.lightAppElement) return { type: 'json', data: { data: cardPayload(el.lightAppElement) } }
     if (el.multiMsgElement) return { type: 'forward', data: { id: String(el.multiMsgElement.resId || el.multiMsgElement.msgId || '') } }
     /* 引用：QQ 字段名是 replayMsgId（官方拼写如此），但实测它恒为 0。
        [QUOTE-SEQ-1212] 真实标识在 sourceMsgIdInRecords：群聊是 19 位内核 msgId，私聊是 0；
@@ -190,20 +203,18 @@
     if (el.replyElement) {
       var rp = el.replyElement
       var rpKid = String(rp.sourceMsgIdInRecords || '')
-      if (rpKid === '0') rpKid = ''
-      var rpHead = String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || rp.msgId || '')
-      var rpId = rpKid || ((rpHead && rpHead !== '0') ? rpHead : '0')
-      var rpText = String(rp.sourceMsgText || '').trim()
-      if (!rpText) {
-        var rpEls = Array.isArray(rp.sourceMsgTextElems) ? rp.sourceMsgTextElems : []
-        for (var ri = 0; ri < rpEls.length; ri++) {
-          var re = rpEls[ri]
-          if (!re) continue
-          if (re.textElemContent) rpText += String(re.textElemContent)
-          else if (re.picElem) rpText += '[图片]'
-          else if (re.faceElem) rpText += '[表情]'
+      var rpId = String(rp.replayMsgId || rp.replyMsgId || rp.originMsgId || rp.msgId || '')
+      if ((!rpId || rpId === '0') && rpKid && rpKid !== '0') rpId = rpKid
+      var rpText = String(rp.sourceMsgText || '')
+      if (!rpText && rp.sourceMsgTextElems && rp.sourceMsgTextElems.length) {
+        var rpParts = []
+        for (var ri = 0; ri < rp.sourceMsgTextElems.length; ri++) {
+          var re = rp.sourceMsgTextElems[ri]
+          if (re && re.textElemContent) rpParts.push(String(re.textElemContent))
+          else if (re && re.picElem) rpParts.push('[图片]')
+          else if (re && re.faceElem) rpParts.push('[表情]')
         }
-        rpText = rpText.trim()
+        rpText = rpParts.join('')
       }
       var rd = { id: rpId }
       /* kid 与 kernel_id 同值：kid 是上一版已对外发布的字段名，kernel_id 与历史接口对齐 */
@@ -276,6 +287,7 @@
       : el.marketFaceElement ? 'mface'
       : el.fileElement ? 'file'
       : el.arkElement ? 'ark'
+      : el.lightAppElement ? 'json'
       : el.multiMsgElement ? 'forward'
       : (el.multiForwardMsgElement || el.structLongMsgElement) ? 'forward'
       : el.replyElement ? 'reply'
@@ -306,7 +318,7 @@
       r.text = '[语音]'
     } else if (el.fileElement) {
       r.text = '[文件]'
-    } else if (el.arkElement) {
+    } else if (el.arkElement || el.lightAppElement) {
       r.text = '[卡片]'
     } else if (el.multiMsgElement) {
       r.text = '[聊天记录]'
