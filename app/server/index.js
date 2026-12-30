@@ -593,6 +593,8 @@ function onWatchEvent (ev) {
   }
   if (kind === 'friend-request' || kind === 'group-request') {
     const uid0 = String((ev.uids || [])[0] || '')
+    /* 字段不全的申请回调（生命周期类/空对象）不产出事件，避免空 flag 刷 WARN */
+    if (kind === 'friend-request' && !uid0) { bus.debug('watch', `好友申请字段不全（${ev.name}），忽略`); return }
     const user = qqOfUid(uid0)
     /* 记下 (QQ号 → uid)：对方还不是好友时 0xB5D 审批只能靠这个缓存解析 uid */
     if (kind === 'friend-request') { try { rememberBuddy(user, uid0) } catch {} }

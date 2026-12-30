@@ -78,7 +78,7 @@
     [/GroupFile|Transfer/i, 'group-file'],
     [/Essence/i, 'group-essence'],
     [/GroupRequest|JoinRequest|InviteRequest|ApplyChange/i, 'group-request'],
-    [/BuddyReq|FriendRequest|FriendAdd|FriendDelete/i, 'friend-request'],
+    [/BuddyReq(?!Delete|Cancel|Remove)|FriendRequest|FriendAdd/i, 'friend-request'],
     [/GroupDetail|Bulletin|Notice|GroupName/i, 'group-detail'],
     [/GroupList/i, 'group-list'],
     [/BuddyList|BuddyInfo/i, 'buddy-list'],

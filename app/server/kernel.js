@@ -1169,9 +1169,20 @@ function deps (ev) {
     quotedLookup: (kid) => {
       const k = String(kid || '')
       if (!k) return null
-      const obId = msgid.fromKernelId(k, sid ? String(sid) : '')
+      const acct = sid ? String(sid) : ''
       let m = null
       try { m = store.findMessageByKernelId(k) } catch { m = null }
+      let obId = msgid.fromKernelId(k, acct) || (m && m.messageId) || null
+      if (!obId) {
+        /* 被引用消息不在映射表/本地库：补登记成同一套 OneBot id，reply.id 可直接查/撤 */
+        try {
+          obId = msgid.toOneBotId(k, {
+            account: acct,
+            peer: m ? String(m.peer || '') : '',
+            chatType: m ? Number(m.chatType) || 1 : undefined
+          })
+        } catch { obId = null }
+      }
       if (!obId && !m) return null
       return {
         message_id: obId || null,

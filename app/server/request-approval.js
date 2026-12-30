@@ -72,12 +72,24 @@ function rd (buf) {
   }
 }
 
-async function oidb (cmd, sub, bodyBuf, uinForm) {
-  const r = await kernel.call('oidb_raw', { cmd, sub, body_hex: bodyBuf.toString('hex'), uin_form: !!uinForm }, 20000)
+async function oidb (cmd, sub, bodyBuf, uinForm, timeoutMs = 20000) {
+  const r = await kernel.call('oidb_raw', { cmd, sub, body_hex: bodyBuf.toString('hex'), uin_form: !!uinForm }, timeoutMs)
   if (!r.ok) throw new Error(`OIDB 0x${cmd.toString(16)}_${sub} 通道失败：${r.err || r.msg}`)
   const d = typeof r.ret === 'string' ? JSON.parse(r.ret) : r.ret
   if (d.errCode) throw new Error(`OIDB 0x${cmd.toString(16)}_${sub} 服务端拒（${d.errCode}）：${d.errMsg || ''}`)
   return Buffer.from(String(d.bodyHex || ''), 'hex')
+}
+
+/* 登录初期通道尚未就绪时，短超时快失败并重试一次，避免单个轮询卡满 20 秒 */
+async function oidbRead (cmd, sub, bodyBuf, uinForm) {
+  let lastErr = null
+  for (const ms of [5000, 5000]) {
+    try { return await oidb(cmd, sub, bodyBuf, uinForm, ms) } catch (e) {
+      lastErr = e
+      if (!/超时/.test(String((e && e.message) || e))) throw e
+    }
+  }
+  throw lastErr
 }
 
 /* 0x10C0 的通知类型 → 0x10C8 的操作类型（协议固定口径，照客户端抄的）：
@@ -157,7 +169,7 @@ export async function getGroupRequests () {
   for (const filtered of [false, true]) {
     /* f1 = 拉取条数（QQ 原生 50），f2 = 游标 0 起新一屏 */
     const body = cat(pv([], 1, 50, true))
-    const rsp = await oidb(0x10C0, filtered ? 2 : 1, body, true)
+    const rsp = await oidbRead(0x10C0, filtered ? 2 : 1, body, true)
     const d = rd(rsp)
     for (const raw of d.all(1)) out.push(decodeRequest(rd(raw), filtered))
   }
