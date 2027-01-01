@@ -144,8 +144,9 @@ function kernelElementToSegment (el, deps) {
     const ftxt = String(f.faceText || '')
     const ftype = Number(f.faceType) || 1
     if (ftype === 3 || ftype === 5) {
-      if (/骰/.test(ftxt)) return { type: 'dice', data: {} }
-      if (/包剪锤|猜拳|石头|剪刀/.test(ftxt)) return { type: 'rps', data: {} }
+      const fidx = Number(f.faceIndex ?? f.faceId) || 0
+      if (/骰/.test(ftxt) || fidx === 358) return { type: 'dice', data: {} }
+      if (/包剪锤|猜拳|石头|剪刀/.test(ftxt) || fidx === 359) return { type: 'rps', data: {} }
       return { type: 'text', data: { text: ftxt ? '[' + ftxt.replace(/^\//, '') + ']' : '[互动表情]' } }
     }
     return { type: 'face', data: { id: String(f.faceIndex ?? f.faceId ?? '') } }

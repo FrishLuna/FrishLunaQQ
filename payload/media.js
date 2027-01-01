@@ -1720,7 +1720,20 @@
     return fBytes(1, cat(fStr(1, text), fBytes(12, extra)))
   }
 
-  function faceEl (id) { return fBytes(2, fUInt(1, Number(id) || 0)) }
+  /* 表情元素：小于 260 的经典小表情走老 FaceElem；>=260 的系统表情走
+     CommonElem serviceType 33 + faceId（老协议发法会被服务端改写，358→102）。
+     骰子/猜拳是动画魔法表情，必须走超级表情通道：serviceType 37 + QFaceExtra
+     （系统表情目录 0x9154_1：358/359 均 packId=1、stickerType=2，stickerId=33/34）。 */
+  function faceEl (id) {
+    var n = Number(id) || 0
+    if (n === 358 || n === 359) {
+      var sticker = n === 358 ? '33' : '34'
+      var qf = cat(fStr(1, '1'), fStr(2, sticker), fUInt(3, n), fUInt(4, 1), fUInt(5, 2), fUInt(9, 1))
+      return fBytes(53, cat(fUInt(1, 37), fBytes(2, qf), fUInt(3, 2)))
+    }
+    if (n >= 260) return fBytes(53, cat(fUInt(1, 33), fBytes(2, fUInt(1, n)), fUInt(3, 1)))
+    return fBytes(2, fUInt(1, n))
+  }
 
   /** 卡片：Elem.lightApp{ data: 0x01 + zlib.deflate(JSON) }。
       不走内核卡片通道才能和图片等段同包发出。 */

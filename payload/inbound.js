@@ -182,8 +182,9 @@
       var ftype = Number(fe.faceType) || 1
       /* faceType: 1 普通 2 大表情 3 特殊(骰子/包剪锤/篮球) 5 互动动作 */
       if (ftype === 3 || ftype === 5) {
-        if (/骰/.test(ftxt)) return { type: 'dice', data: {} }
-        if (/包剪锤|猜拳|石头|剪刀/.test(ftxt)) return { type: 'rps', data: {} }
+        var fidx = Number(fe.faceIndex != null ? fe.faceIndex : fe.faceId) || 0
+        if (/骰/.test(ftxt) || fidx === 358) return { type: 'dice', data: {} }
+        if (/包剪锤|猜拳|石头|剪刀/.test(ftxt) || fidx === 359) return { type: 'rps', data: {} }
         return { type: 'text', data: { text: ftxt ? '[' + ftxt.replace(/^\//, '') + ']' : '[互动表情]' } }
       }
       return { type: 'face', data: { id: String(fe.faceIndex != null ? fe.faceIndex : (fe.faceId != null ? fe.faceId : '')) } }
