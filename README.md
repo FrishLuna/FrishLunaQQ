@@ -213,6 +213,13 @@ curl -s -X POST http://127.0.0.1:5760/get_forward_msg \
 `message_id` 与发送回执一致，可直接用于撤回/查询）；不需要就在配置里设
 `messageSentEcho: false` 关掉。
 
+### OneBot 12
+
+同一套协议端也能按 v12 说话，v11 的行为一行没改：面板把事件格式选成 `v12`（或 `both`），
+或者 HTTP 直接打 `/onebot/v12/<action>`、`/v12/<action>`、`?format=v12`。
+v12 独有的动作名（`send_message`、`get_self_info`、`get_latest_events` 等）不声明格式也认。
+事件 / 消息段 / 动作对照表与已知边界见 [docs/onebot12.md](docs/onebot12.md)。
+
 ## 安全设计
 
 | 面 | 做法 |
@@ -239,6 +246,7 @@ curl -s -X POST http://127.0.0.1:5760/get_forward_msg \
 | `autoInject` | 发现 QQ 在跑但未注入时自动注入 |
 | `blockedGroups` | 禁止发送的群号列表，默认空（不拦截）；**用之前务必填上** |
 | `obServerPort` / `obServerToken` / `obServerReverse` | 协议端端口（默认 5760）、令牌、反向 WS 列表 |
+| `obEventFormat` | 事件推送格式：`v11`（默认）/ `v12` / `both`；网络矩阵里可按连接单独覆盖 |
 
 可选依赖：群相册传视频需要 `ffmpeg` 抽首帧封面。默认在 `PATH` 里找 `ffmpeg` / `ffprobe`，
 装在别处用 `FL_FFMPEG`、`FL_FFPROBE` 指定完整路径；纯文本与图片链路不需要。
