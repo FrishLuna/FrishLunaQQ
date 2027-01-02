@@ -2,6 +2,7 @@ import http from 'node:http'
 import https from 'node:https'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import * as kernel from './kernel.js'
 import * as bus from './bus.js'
@@ -10,6 +11,8 @@ import { toQq, resolve as resolveUid } from './uidmap.js'
 import * as msgid from './msgid.js'
 import * as qzone from './qzone.js'
 import * as media from './media-dl.js'
+import * as mediaRef from './media-ref.js'
+import * as filemap from './filemap.js'
 import * as flash from './flash.js'
 import * as approval from './request-approval.js'
 import * as store from './store.js'
@@ -1221,7 +1224,154 @@ function scheduleSentEcho (action, params, kernelId) {
   tick()
 }
 
-async function handleAction (action, params, echo) {
+/* ---------- OneBot v12：事件轮询缓冲（HTTP get_latest_events） ---------- */
+/* 与推送通道隔离：不管有没有 WS 订阅，事件都进这里，轮询方自己取走。
+   取走即清空（drain），多个轮询方共享同一份缓冲——规范允许实现自定义并发语义。
+   容量可用 FL_OB_EVENT_BUFFER 调整，0 表示关闭轮询（get_latest_events 恒返回空）。 */
+const EVENT_BUFFER_MAX = (() => {
+  const n = Number(process.env.FL_OB_EVENT_BUFFER)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 1000
+})()
+let evBuf = []
+let evWaiters = []
+function bufferEvent (ev) {
+  if (EVENT_BUFFER_MAX <= 0 || !ev) return
+  evBuf.push(ev)
+  while (evBuf.length > EVENT_BUFFER_MAX) evBuf.shift()
+  if (evWaiters.length) {
+    const waiters = evWaiters
+    evWaiters = []
+    for (const w of waiters) { try { w() } catch { /* 单个等待者出错不影响其它 */ } }
+  }
+}
+/** 长轮询：缓冲为空时最多等 timeout 秒（规范未定上限，这里压到 60s） */
+async function latestEvents (params) {
+  const p = params || {}
+  const limit = Math.max(0, Math.floor(Number(p.limit) || 0))
+  const timeout = Math.min(60, Math.max(0, Number(p.timeout) || 0))
+  if (!evBuf.length && timeout > 0) {
+    await new Promise((resolve) => {
+      let done = false
+      const fin = () => { if (done) return; done = true; clearTimeout(t); resolve() }
+      const t = setTimeout(fin, timeout * 1000)
+      if (t.unref) t.unref()
+      evWaiters.push(fin)
+    })
+  }
+  let out = evBuf
+  if (limit > 0 && out.length > limit) out = out.slice(-limit)
+  evBuf = []
+  return out
+}
+
+/* ---------- OneBot v12：文件上传 / 取回 ---------- */
+async function uploadFileV12 (params) {
+  const type = String(params.type || '').toLowerCase()
+  const name = String(params.name || '').trim()
+  let ref = ''
+  let srcUrl = ''
+  if (type === 'url') {
+    if (!params.url) throw Object.assign(new Error('type=url 时必须传 url'), { retcode: 10003 })
+    ref = srcUrl = String(params.url)
+  } else if (type === 'path') {
+    if (!params.path) throw Object.assign(new Error('type=path 时必须传 path'), { retcode: 10003 })
+    ref = String(params.path)
+  } else if (type === 'data') {
+    if (!params.data) throw Object.assign(new Error('type=data 时必须传 data'), { retcode: 10003 })
+    ref = 'base64://' + String(params.data)
+  } else {
+    throw Object.assign(new Error('type 只能是 url / path / data'), { retcode: 10004 })
+  }
+  const got = await mediaRef.materializeMedia(ref, { label: '文件', maxBytes: 200 << 20, timeoutMs: 60000 })
+  if (!got.path || !fs.existsSync(got.path)) throw new Error('文件落地失败：' + (got.path || '(空)'))
+  /* materializeMedia 的临时文件随时可能被清，登记表必须指向稳定副本 */
+  fs.mkdirSync(filemap.uploadDir(), { recursive: true })
+  try { filemap.pruneUploads(7) } catch { /* 清理失败不影响本次上传 */ }
+  const id = filemap.newId()
+  const ext = path.extname(name || got.path).slice(0, 16)
+  const dest = path.join(filemap.uploadDir(), id + ext)
+  fs.copyFileSync(got.path, dest)
+  if (got.temp) { try { fs.unlinkSync(got.path) } catch {} }
+  const buf = fs.readFileSync(dest)
+  filemap.put(id, {
+    path: dest,
+    url: srcUrl,
+    name: name || path.basename(dest),
+    sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+    size: buf.length
+  })
+  return { file_id: id }
+}
+
+async function getFileV12 (params) {
+  const id = String(params.file_id || '')
+  const rec = filemap.get(id)
+  if (!rec) throw Object.assign(new Error('未知的 file_id：' + (id || '(空)')), { retcode: 10003 })
+  const type = String(params.type || 'path').toLowerCase()
+  const head = { name: rec.name, sha256: rec.sha256 }
+  if (type === 'path') {
+    if (!rec.path) throw Object.assign(new Error('该文件没有本地副本'), { retcode: 10004 })
+    return { ...head, path: rec.path }
+  }
+  if (type === 'url') {
+    if (!rec.url) throw Object.assign(new Error('该文件没有可用的 URL'), { retcode: 10004 })
+    return { ...head, url: rec.url }
+  }
+  if (type === 'data') {
+    if (!rec.path) throw Object.assign(new Error('该文件没有本地副本'), { retcode: 10004 })
+    return { ...head, data: fs.readFileSync(rec.path).toString('base64') }
+  }
+  throw Object.assign(new Error('type 只能是 url / path / data'), { retcode: 10004 })
+}
+
+/** v12 动作入口：翻译动作名与参数 → 走既有 v11 实现 → 把响应整回 v12 形状 */
+async function handleV12Action (action, params, echo) {
+  const name = String(action || '')
+  const base = (status, retcode, data, message) => ({ status, retcode, data, message, echo })
+  try {
+    if (name === 'get_latest_events') return base('ok', 0, await latestEvents(params || {}), '')
+    if (name === 'get_supported_actions') return base('ok', 0, ob12.supportedActions(SUPPORTED_ACTIONS), '')
+    if (name === 'upload_file') return base('ok', 0, await uploadFileV12(params || {}), '')
+    if (name === 'get_file') return base('ok', 0, await getFileV12(params || {}), '')
+    /* 名单外的动作直接回 10002：别把拼错的动作名丢给内核，
+       那样只会拿到「消息服务未连接」这种和参数无关的错误 */
+    if (!SUPPORTED_ACTIONS.includes(name) && !ob12.isV12Action(name) && !ACTION_ALIASES[name]) {
+      return base('failed', 10002, null, `不支持的动作：${name}`)
+    }
+    const mapped = ob12.actionName(name)
+    const p = ob12.actionParams(mapped, params || {})
+    /* QQ 没有「消息里直接带文件」这条通道：file 段单独走文件上传动作 */
+    if (mapped === 'send_msg' && ob12.hasSegment(p.message, 'file')) {
+      const segs = Array.isArray(p.message) ? p.message : [p.message]
+      if (segs.length !== 1) throw Object.assign(new Error('file 段不能和文字/图片等混排，请单独发送'), { retcode: 10007 })
+      const fd = (segs[0] && segs[0].data) || {}
+      const rec = filemap.get(String(fd.file_id || ''))
+      if (!rec) throw Object.assign(new Error('未知的 file_id：' + String(fd.file_id || '')), { retcode: 10003 })
+      const up = p.message_type === 'group'
+        ? { group_id: p.group_id, file: rec.path, name: String(fd.file_name || rec.name || '') }
+        : { user_id: p.user_id, file: rec.path, name: String(fd.file_name || rec.name || '') }
+      const upResp = await handleActionInner(p.message_type === 'group' ? 'upload_group_file' : 'upload_private_file', up, echo)
+      return ob12.shapeResponse('send_msg', upResp, { selfId: kernel.getSelfId(), now: Date.now() / 1000 })
+    }
+    /* v12 段必须先翻成 v11 段再进内核：mention / voice / file_id 这些内核不认，
+       字符串消息也按「单个纯文本段」处理，避免被当成 CQ 码拆开 */
+    if (mapped === 'send_msg') p.message = ob12.messageToV11(p.message, filemap.resolve)
+    const run = () => handleActionInner(mapped, p, echo)
+    const resp = p.self_id !== undefined && p.self_id !== null && String(p.self_id) !== ''
+      ? await kernel.withAccount(String(p.self_id), run)
+      : await run()
+    return ob12.shapeResponse(mapped, resp, { selfId: kernel.getSelfId(), now: Date.now() / 1000 })
+  } catch (e) {
+    return base('failed', Number(e && e.retcode) || ob12.retcodeForError(e && e.message), null, String((e && e.message) || e))
+  }
+}
+
+async function handleAction (action, params, echo, fmt) {
+  /* fmt 由通信层给出：v12 连接、或 v12 独有动作名（send_message 等）走 v12 出口。
+     v12 独有动作名不看连接格式——这些名字在 v11 里本来就不存在，不存在歧义 */
+  if (fmt === 'v12' || ob12.isV12Action(action)) {
+    return handleV12Action(action, params, echo)
+  }
   /* OneBot 允许用 self_id 指定目标账号：专用分支不走通用 translate，
      这里把整个请求绑定到该账号，避免「指定 B 却操作了 A」 */
   const sid = params && params.self_id
@@ -3229,6 +3379,13 @@ function postEv (target, ev) {
 }
 
 function broadcast (ev) {
+  /* v12 事件轮询缓冲：与推送通道并行，不看有没有订阅者；关闭轮询时不做这次转换 */
+  if (EVENT_BUFFER_MAX > 0) {
+    try {
+      const v12 = ob12.toEvent(ev)
+      if (v12 && v12.type !== 'meta') bufferEvent(v12)
+    } catch { /* 转换失败不影响推送 */ }
+  }
   const cache = new Map()
   const frames = (fmt) => {
     if (!cache.has(fmt)) cache.set(fmt, framesFor(ev, fmt))
@@ -3355,7 +3512,7 @@ function upgradeHandler (entry) {
         if (f.payload.length > WS_MAX_MESSAGE) { sock.destroy(); return }
         try {
           const req = JSON.parse(f.payload.toString('utf8'))
-          handleAction(req.action || '', req.params || {}, req.echo)
+          handleAction(req.action || '', req.params || {}, req.echo, client.format)
             .then((resp) => sock.write(wsFrame(JSON.stringify(resp))))
             .catch((e) => sock.write(wsFrame(JSON.stringify({ status: 'failed', retcode: 1500, data: null, message: String(e.message), echo: req.echo }))))
         } catch { /* 非法 JSON 忽略该帧 */ }
@@ -3546,7 +3703,7 @@ function connectReverse (entry) {
         let req
         try { req = JSON.parse(line) } catch { continue }
         if (!req || !req.action) continue
-        handleAction(req.action, req.params || {}, req.echo)
+        handleAction(req.action, req.params || {}, req.echo, api.format)
           .then((resp) => api.send(JSON.stringify(resp)))
           .catch((e) => api.send(JSON.stringify({ status: 'failed', retcode: 1500, data: null, message: String(e.message), echo: req.echo })))
       }
@@ -3709,7 +3866,10 @@ function apiRequestHandler (entry) {
          2) 路径 /<action>        —— POST /get_group_list，绝大多数 SDK 都这么发
          3) ?action=<action>      —— 少数客户端走查询串
        body 允许为空：客户端调 /get_group_list 时通常只发 {} 或什么都不发。 */
-    const pathAction = url.pathname.split('/').filter(Boolean).join('/')
+    /* 路径可以带协议前缀：/onebot/v12/send_message、/v12/send_message，
+       剥掉前缀后剩下的才是动作名；没前缀时按老习惯整段当动作 */
+    const split = ob12.splitFormatPath(url.pathname)
+    const pathAction = split.action
     let body = {}
     let raw = ''
     try { raw = await readBody(req) } catch { return fail(400, 1406, 'body 过大') }
@@ -3721,6 +3881,15 @@ function apiRequestHandler (entry) {
     }
     const action = String(body.action || url.searchParams.get('action') || pathAction || '').trim()
     if (!action) return fail(400, 1400, '缺少 action：路径 /<action> 或 body.action 二选一')
+
+    /* 格式来源优先级：路径前缀 > ?format= > X-OneBot-Format 头 > 该连接配置。
+       v11 连接保持原样；v12 独有动作名（send_message 等）即使没声明也按 v12 处理 */
+    const declared = split.format ||
+      ob12.resolveFormat(url.searchParams.get('format')) ||
+      ob12.resolveFormat(req.headers['x-onebot-format']) ||
+      ''
+    const connFmt = declared || (entry && entry.format) || ''
+    const fmt = connFmt === 'v11' ? '' : (connFmt === 'v12' || ob12.isV12Action(action) ? 'v12' : '')
 
     /* params 三种写法：body.params / body 里的平铺字段 / 查询串 */
     let params = body.params
@@ -3739,7 +3908,7 @@ function apiRequestHandler (entry) {
     }
 
     try {
-      const resp = await handleAction(action, params, body.echo)
+      const resp = await handleAction(action, params, body.echo, fmt)
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(resp))
     } catch (e) {
@@ -3950,6 +4119,7 @@ export const SUPPORTED_ACTIONS = [
   'get_collection_items', 'get_msg_draft', 'set_msg_draft', 'delete_msg_draft',
   'set_contact_top', 'set_mark_unread',
   /* OneBot v12 口径别名（v11 名不变） */
-  'send_message', 'delete_message', 'get_self_info', 'leave_group', 'get_version']
+  'send_message', 'delete_message', 'get_self_info', 'leave_group', 'get_version',
+  'get_latest_events', 'upload_file']
 
 export { handleAction }
