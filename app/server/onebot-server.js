@@ -3942,6 +3942,13 @@ export const SUPPORTED_ACTIONS = [
   'upload_foward_msg',
   'get_emoji_likes',
   'fetch_emoji_like',
+  /* 内核扩展能力：资料详情 / 群扩展 / 在线状态 / 收藏 / 草稿 / 会话开关 */
+  'get_user_detail', 'check_friend_status', 'get_recent_used_face', 'get_group_avatar_wall',
+  'get_group_share_card', 'get_group_member_limit', 'get_group_msg_limit', 'get_group_essence_switch',
+  'get_group_member_v2', 'get_group_msg_storage_time', 'get_online_status_friends', 'get_status_aggregation',
+  'get_status_entrance', 'get_status_likes', 'get_collection_user_info', 'get_collection_groups',
+  'get_collection_items', 'get_msg_draft', 'set_msg_draft', 'delete_msg_draft',
+  'set_contact_top', 'set_mark_unread',
   /* OneBot v12 口径别名（v11 名不变） */
   'send_message', 'delete_message', 'get_self_info', 'leave_group', 'get_version']
 

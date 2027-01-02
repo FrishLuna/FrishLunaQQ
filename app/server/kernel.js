@@ -869,6 +869,57 @@ function translate (action, params) {
       return { name: 'pttTrans', args: { type: String(p.type || 'group'), id: String(p.id || ''), meta: p.meta || null } }
     case 'get_version_info':
       return null // 静态信息，不进内核
+    /* ---------- 内核扩展能力：资料详情 / 群扩展 / 在线状态 / 收藏 / 草稿 / 会话开关 ---------- */
+    case 'get_user_detail':
+      return { name: 'userDetail', args: { uin: String(p.uin ?? p.user_id ?? p.qq ?? '') } }
+    case 'check_friend_status':
+      return { name: 'friendFlags', args: { uin: String(p.uin ?? p.user_id ?? p.qq ?? ''), uid: String(p.uid ?? p.peer_uid ?? p.peerUid ?? '') } }
+    case 'get_recent_used_face':
+      return { name: 'recentUsedFace', args: { count: p.count } }
+    case 'get_group_avatar_wall':
+      return { name: 'groupAvatarWall', args: { group_id: String(p.group_id ?? '') } }
+    case 'get_group_share_card':
+      return { name: 'groupShareCard', args: { group_id: String(p.group_id ?? '') } }
+    case 'get_group_member_limit':
+      return { name: 'groupMemberLimit', args: { group_id: String(p.group_id ?? '') } }
+    case 'get_group_msg_limit':
+      return { name: 'groupMsgLimit', args: { group_id: String(p.group_id ?? '') } }
+    case 'get_group_essence_switch':
+      return { name: 'essenceSwitch', args: { group_id: String(p.group_id ?? '') } }
+    case 'get_group_member_v2':
+      return { name: 'groupMembersV2', args: { group_id: String(p.group_id ?? '') } }
+    case 'get_online_status_friends':
+      return { name: 'onlineStatusFriends', args: {} }
+    case 'get_status_aggregation':
+      return { name: 'statusAggregation', args: {} }
+    case 'get_status_entrance':
+      return { name: 'statusEntrance', args: {} }
+    case 'get_status_likes':
+      return { name: 'statusLikes', args: { time: p.time } }
+    case 'get_collection_user_info':
+      return { name: 'collectionUserInfo', args: {} }
+    case 'get_collection_groups':
+      return { name: 'collectionGroups', args: {} }
+    case 'get_collection_items':
+      return { name: 'collectionItems', args: { count: p.count } }
+    case 'get_msg_draft':
+    case 'set_msg_draft':
+    case 'delete_msg_draft': {
+      const draftArgs = {
+        group_id: p.group_id,
+        user_id: p.user_id,
+        peer_uid: p.peer_uid ?? p.peerUid ?? p.uid
+      }
+      if (action === 'get_msg_draft') return { name: 'msgDraft', args: draftArgs }
+      if (action === 'delete_msg_draft') return { name: 'deleteMsgDraft', args: draftArgs }
+      return { name: 'setMsgDraft', args: { ...draftArgs, text: p.text ?? p.content ?? p.message, elements: p.elements } }
+    }
+    case 'set_contact_top':
+      return { name: 'contactTop', args: { group_id: p.group_id, user_id: p.user_id, peer_uid: p.peer_uid ?? p.peerUid ?? p.uid, enable: p.enable ?? p.on ?? p.top ?? true } }
+    case 'set_mark_unread':
+      return { name: 'markUnread', args: { group_id: p.group_id, user_id: p.user_id, peer_uid: p.peer_uid ?? p.peerUid ?? p.uid, enable: p.enable ?? p.on ?? true } }
+    case 'get_group_msg_storage_time':
+      return { name: 'msgStorageTime', args: {} }
     case 'apiGw':
       return { name: 'apiGw', args: { service: String(p.service ?? ''), method: String(p.method ?? ''), hex: String(p.hex ?? p.body_hex ?? '') } }
     case 'groupMembersOidb':

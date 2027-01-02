@@ -3312,3 +3312,381 @@
   } catch (e) {}
 })()
 ;
+
+/* ================= 内核扩展能力：资料详情 / 群扩展 / 在线状态 / 收藏 / 草稿 ================= */
+;(function () {
+  var OPS = globalThis.__fl_ops
+  if (!OPS) return
+
+  function svc (name) {
+    var s = globalThis.__fl_session
+    if (!s) throw new Error('QQ 尚未登录完成，请稍后重试')
+    var f = s[name]
+    if (typeof f !== 'function') throw new Error('当前 QQ 版本缺少 ' + name)
+    var r = f.call(s)
+    if (!r) throw new Error('QQ 服务尚未就绪，请稍后重试')
+    return r
+  }
+
+  /* 有些内核接口不回执：到点就报等待超时，别让整条调用链吊死 */
+  function guard (p, label, ms) {
+    return new Promise(function (resolve, reject) {
+      var done = false
+      var t = setTimeout(function () {
+        if (done) return
+        done = true
+        reject(new Error(label + ' 等待 ' + (ms || 8000) + 'ms 没有回执'))
+      }, ms || 8000)
+      Promise.resolve(p).then(function (v) {
+        if (done) return
+        done = true
+        clearTimeout(t)
+        resolve(v)
+      }, function (e) {
+        if (done) return
+        done = true
+        clearTimeout(t)
+        reject(e)
+      })
+    })
+  }
+
+  function uidMap () { return globalThis.__fl_uidmap || {} }
+
+  function resolveUidFor (uin) {
+    var hit = uidMap()[uin]
+    if (/^u_/.test(String(hit || ''))) return Promise.resolve(String(hit))
+    if (typeof OPS.findUid !== 'function') return Promise.resolve('')
+    return Promise.resolve(OPS.findUid({ uin: uin })).then(function (s) {
+      var o = null
+      try { o = typeof s === 'string' ? JSON.parse(s) : s } catch (e) {}
+      var uid = String((o && o.uid) || '')
+      return /^u_/.test(uid) ? uid : ''
+    }, function () { return '' })
+  }
+
+  /* group_id → 群 peer；user_id/peer_uid → 私聊 peer（peerUid 必须是 u_ 开头的账号标识） */
+  function peerOf (a) {
+    a = a || {}
+    var gid = (a.group_id !== undefined && a.group_id !== null && a.group_id !== '') ? String(a.group_id) : ''
+    if (gid) return Promise.resolve({ chatType: 2, peerUid: gid, guildId: '' })
+    var raw = String(a.peer_uid || a.peerUid || a.uid || '')
+    if (/^u_/.test(raw)) return Promise.resolve({ chatType: 1, peerUid: raw, guildId: '' })
+    var uin = String((a.user_id !== undefined && a.user_id !== null && a.user_id !== '') ? a.user_id : (a.uin || ''))
+    if (!uin) return Promise.reject(new Error('需要群号（group_id）或好友（user_id）'))
+    if (/^u_/.test(uin)) return Promise.resolve({ chatType: 1, peerUid: uin, guildId: '' })
+    return resolveUidFor(uin).then(function (uid) {
+      if (!uid) throw new Error('未查到 ' + uin + ' 的账号标识，请直接传 peer_uid')
+      return { chatType: 1, peerUid: uid, guildId: '' }
+    })
+  }
+
+  function groupIdOf (a) {
+    a = a || {}
+    var gid = String((a.group_id !== undefined && a.group_id !== null && a.group_id !== '') ? a.group_id : (a.id || ''))
+    if (!gid) throw new Error('需要群号')
+    return gid
+  }
+
+  function boolOf (a, fallback) {
+    if (!a) return fallback
+    var v = a.enable !== undefined ? a.enable : (a.on !== undefined ? a.on : a.top)
+    if (v === undefined || v === null) return fallback
+    return !!(v === true || v === 1 || v === '1' || v === 'true')
+  }
+
+  /* ---------- 资料 / 好友 ---------- */
+
+  /* 用户详情：getProfileService().getUserDetailInfoByUin(uin) —— 昵称/备注/签名/生日/性别/邮箱/在线状态一次给全 */
+  OPS.userDetail = function (a) {
+    var uin = String((a && (a.uin || a.user_id || a.qq)) || '')
+    if (!/^\d{5,12}$/.test(uin)) throw new Error('需要 QQ 号')
+    var ps = svc('getProfileService')
+    return guard(ps.getUserDetailInfoByUin(uin), '用户详情').then(function (r) {
+      if (!r || Number(r.result) !== 0) throw new Error('获取用户详情失败：' + ((r && (r.errMsg || r.result)) || '无返回'))
+      var d = r.detail || {}
+      var si = d.simpleInfo || {}
+      var ci = si.coreInfo || {}
+      var bi = si.baseInfo || {}
+      var st = si.status || {}
+      var vas = si.vasInfo || {}
+      var sexNum = Number(bi.sex) || 0
+      return JSON.stringify({
+        uin: String(d.uin || ci.uin || uin),
+        uid: String(d.uid || ci.uid || ''),
+        nickname: String(ci.nick || ''),
+        remark: String(ci.remark || ''),
+        qid: String(bi.qid || ''),
+        sign: String(bi.longNick || ''),
+        sex: sexNum === 1 ? 'male' : (sexNum === 2 ? 'female' : 'unknown'),
+        age: Number(bi.age) || 0,
+        birthday: bi.birthday_year ? (Number(bi.birthday_year) + '-' + (Number(bi.birthday_month) || 0) + '-' + (Number(bi.birthday_day) || 0)) : '',
+        email: String(bi.eMail || ''),
+        status: Number(st.status) || 0,
+        vip: !!(vas.vipFlag || vas.yearVipFlag),
+        svip: !!vas.svipFlag
+      })
+    })
+  }
+
+  /* 好友关系位：isBuddy / isBlocked，按 uid 查询（QQ 号自动换 uid） */
+  OPS.friendFlags = function (a) {
+    var bs = svc('getBuddyService')
+    var uid = String((a && (a.peer_uid || a.peerUid || a.uid)) || '')
+    var uin = String((a && (a.uin || a.user_id || a.qq)) || '')
+    function check (u) {
+      return Promise.all([
+        guard(Promise.resolve().then(function () { return bs.isBuddy(u) }), '好友关系'),
+        guard(Promise.resolve().then(function () { return bs.isBlocked(u) }), '拉黑状态')
+      ]).then(function (rs) {
+        return JSON.stringify({ uid: u, uin: uin, is_friend: !!rs[0], is_blocked: !!rs[1] })
+      })
+    }
+    if (/^u_/.test(uid)) return check(uid)
+    if (!/^\d{5,12}$/.test(uin)) throw new Error('需要 QQ 号或 uid')
+    return resolveUidFor(uin).then(function (u) {
+      if (!u) throw new Error('未查到 ' + uin + ' 的账号标识，请直接传 uid')
+      return check(u)
+    })
+  }
+
+  /* 最近使用的表情（系统表情/emoji） */
+  OPS.recentUsedFace = function (a) {
+    var ms = svc('getMsgService')
+    var n = Math.max(1, Math.min(200, Number((a && a.count) || 20)))
+    return guard(ms.getRecentUsedFaceList(n), '最近表情').then(function (r) {
+      var arr = (r && r.recentUsedFaceList) || []
+      var out = arr.map(function (x) {
+        return { face_index: Number(x.faceIndex) || 0, is_emoji: !!x.isEmojiFace, emoji: String(x.emojiStr || '') }
+      })
+      return JSON.stringify(out)
+    })
+  }
+
+  /* ---------- 群扩展查询 ---------- */
+
+  OPS.groupAvatarWall = function (a) {
+    var gid = groupIdOf(a)
+    var gs = svc('getGroupService')
+    return guard(gs.getGroupAvatarWall(gid), '群头像墙').then(function (r) {
+      if (!r || Number(r.errCode) !== 0) throw new Error('获取群头像墙失败：' + ((r && (r.errMsg || r.errCode)) || '无返回'))
+      return JSON.stringify(r.result || {})
+    })
+  }
+
+  OPS.groupShareCard = function (a) {
+    var gid = groupIdOf(a)
+    var gs = svc('getGroupService')
+    return guard(gs.getGroupRecommendContactArkJson(gid), '群分享卡片').then(function (r) {
+      if (!r || Number(r.errCode) !== 0 || !r.arkJson) throw new Error('获取群分享卡片失败：' + ((r && (r.errMsg || r.errCode)) || '无返回'))
+      var ark = r.arkJson
+      try { ark = JSON.parse(r.arkJson) } catch (e) {}
+      return JSON.stringify({ group_id: gid, ark: ark })
+    })
+  }
+
+  OPS.groupMemberLimit = function (a) {
+    var gid = groupIdOf(a)
+    var gs = svc('getGroupService')
+    return guard(gs.getGroupMemberMaxNum(gid, false), '群人数上限').then(function (r) {
+      if (!r || Number(r.errCode) !== 0) throw new Error('获取群人数上限失败：' + ((r && (r.errMsg || r.errCode)) || '无返回'))
+      return JSON.stringify(r.result || {})
+    })
+  }
+
+  OPS.groupMsgLimit = function (a) {
+    var gid = groupIdOf(a)
+    var gs = svc('getGroupService')
+    return guard(gs.getGroupMsgLimitFreq(gid), '群消息频率').then(function (r) {
+      if (!r || Number(r.errCode) !== 0) throw new Error('获取群消息频率失败：' + ((r && (r.errMsg || r.errCode)) || '无返回'))
+      return JSON.stringify(r.result || {})
+    })
+  }
+
+  OPS.essenceSwitch = function (a) {
+    var gid = groupIdOf(a)
+    var gs = svc('getGroupService')
+    return guard(gs.getSwitchStatusForEssenceMsg(gid), '群精华开关').then(function (r) {
+      if (!r || Number(r.errCode) !== 0) throw new Error('获取群精华开关失败：' + ((r && (r.errMsg || r.errCode)) || '无返回'))
+      return JSON.stringify(r.result || {})
+    })
+  }
+
+  /* 成员列表 v2：只回 uid 清单（含 index），详情仍靠 get_group_member_list */
+  OPS.groupMembersV2 = function (a) {
+    var gid = groupIdOf(a)
+    var gs = svc('getGroupService')
+    return guard(gs.getAllMemberListV2(gid, true), '成员列表 v2', 12000).then(function (r) {
+      if (!r || Number(r.errCode) !== 0) throw new Error('获取成员列表失败：' + ((r && (r.errMsg || r.errCode)) || '无返回'))
+      var ids = ((r.result && r.result.ids) || []).map(function (x) { return { uid: String(x.uid || ''), index: Number(x.index) || 0 } })
+      return JSON.stringify({ group_id: gid, count: ids.length, members: ids })
+    })
+  }
+
+  /* ---------- 在线状态 ---------- */
+
+  OPS.onlineStatusFriends = function () {
+    var os = svc('getOnlineStatusService')
+    return guard(os.getOnlineFrdStatusInfos(), '在线状态').then(function (r) {
+      return JSON.stringify((r && r.statusInfos) || [])
+    })
+  }
+
+  OPS.statusAggregation = function () {
+    var os = svc('getOnlineStatusService')
+    return guard(os.getAggregationGroupModels(), '状态聚合').then(function (r) {
+      return JSON.stringify((r && r.rsp) || [])
+    })
+  }
+
+  OPS.statusEntrance = function () {
+    var os = svc('getOnlineStatusService')
+    return guard(os.getAggregationPageEntrance(), '状态入口').then(function (r) {
+      return JSON.stringify((r && r.rsp) || {})
+    })
+  }
+
+  /* ---------- 收藏夹（内核收藏，不是收藏表情） ---------- */
+
+  OPS.collectionUserInfo = function () {
+    var cs = svc('getCollectionService')
+    return guard(cs.getCollectionUserInfo(), '收藏空间').then(function (r) {
+      if (r && Number(r.errCode) !== 0) throw new Error('获取收藏空间失败：' + (r.errMsg || r.errCode))
+      return JSON.stringify((r && r.userInfo) || {})
+    })
+  }
+
+  OPS.collectionGroups = function () {
+    var cs = svc('getCollectionService')
+    return guard(cs.getCollectionCustomGroupList(), '收藏分组').then(function (r) {
+      if (r && Number(r.errCode) !== 0) throw new Error('获取收藏分组失败：' + (r.errMsg || r.errCode))
+      return JSON.stringify((r && r.customGroupInfoList) || [])
+    })
+  }
+
+  OPS.collectionItems = function (a) {
+    var cs = svc('getCollectionService')
+    /* 内核只认 20~50 的 count：给 5 或 100 都回 param.count is error */
+    var n = Math.max(20, Math.min(50, Number((a && a.count) || 20)))
+    return guard(cs.getCollectionItemList({ count: n }), '收藏列表').then(function (r) {
+      if (!r || Number(r.errCode) !== 0) throw new Error('获取收藏列表失败：' + ((r && (r.errMsg || r.errCode)) || '无返回'))
+      return JSON.stringify(r.collectionSearchList || {})
+    })
+  }
+
+  /* ---------- 消息草稿（本地草稿，换设备不同步） ---------- */
+
+  OPS.msgDraft = function (a) {
+    var ms = svc('getMsgService')
+    return peerOf(a).then(function (peer) {
+      return guard(ms.getDraft(peer), '读取草稿').then(function (r) {
+        var els = (r && r.msgElements) || []
+        if (!els.length) return JSON.stringify({ exists: false, text: '', elements: [], draft_time: 0 })
+        var txt = els.map(function (e) {
+          if (e && e.textElement && e.textElement.content) return String(e.textElement.content)
+          if (e && e.faceElement) return '[表情]'
+          if (e && e.picElement) return '[图片]'
+          if (e && e.replyElement) return '[引用]'
+          return ''
+        }).join('')
+        return JSON.stringify({ exists: true, text: txt, elements: els, draft_time: Number(r.draftTime) || 0 })
+      })
+    })
+  }
+
+  OPS.setMsgDraft = function (a) {
+    var ms = svc('getMsgService')
+    var raw = a && (a.text !== undefined ? a.text : (a.content !== undefined ? a.content : a.message))
+    var text = String(raw === undefined || raw === null ? '' : raw)
+    var els = (a && Array.isArray(a.elements) && a.elements.length) ? a.elements : (text ? [{ elementType: 1, textElement: { content: text } }] : [])
+    if (!els.length) throw new Error('草稿内容不能为空')
+    return peerOf(a).then(function (peer) {
+      return guard(ms.setDraft(peer, els), '保存草稿').then(function (r) {
+        if (!r || Number(r.result) !== 0) throw new Error('保存草稿失败：' + ((r && (r.errMsg || r.result)) || '无返回'))
+        return JSON.stringify({ ok: true })
+      })
+    })
+  }
+
+  OPS.deleteMsgDraft = function (a) {
+    var ms = svc('getMsgService')
+    return peerOf(a).then(function (peer) {
+      return guard(ms.deleteDraft(peer), '删除草稿').then(function (r) {
+        if (r && Number(r.result) !== 0 && Number(r.result) !== 4) throw new Error('删除草稿失败：' + (r.errMsg || r.result))
+        return JSON.stringify({ ok: true })
+      })
+    })
+  }
+
+  /* ---------- 会话级小开关（只影响本机） ---------- */
+
+  OPS.contactTop = function (a) {
+    var ms = svc('getMsgService')
+    var on = boolOf(a, true)
+    return peerOf(a).then(function (peer) {
+      return guard(ms.setContactLocalTop(peer, on), '会话置顶').then(function (r) {
+        if (r && Number(r.result) !== 0) throw new Error('设置置顶失败：' + (r.errMsg || r.result))
+        return on ? '已置顶该会话' : '已取消置顶'
+      })
+    })
+  }
+
+  OPS.markUnread = function (a) {
+    var ms = svc('getMsgService')
+    var on = boolOf(a, true)
+    return peerOf(a).then(function (peer) {
+      return guard(Promise.resolve().then(function () { return ms.setMarkUnreadFlag(peer, on) }), '标记未读').then(function () {
+        return on ? '已标记为未读' : '已取消未读标记'
+      })
+    })
+  }
+
+  OPS.msgStorageTime = function () {
+    var ms = svc('getMsgService')
+    return Promise.resolve().then(function () { return ms.getGroupMsgStorageTime() }).then(function (sec) {
+      var n = Number(sec) || 0
+      return JSON.stringify({ seconds: n, days: Math.round((n / 86400) * 100) / 100 })
+    })
+  }
+
+  OPS.statusLikes = function (a) {
+    var os = svc('getOnlineStatusService')
+    var t = Number((a && a.time) || 0) || 0
+    return guard(os.getLikeList(t), '状态点赞通知').then(function (r) {
+      return JSON.stringify((r && r.rsp) || {})
+    })
+  }
+
+  /* 登记进实验台功能表 */
+  try {
+    var META = globalThis.__fl_ops_meta
+    if (META && META.push) {
+      META.push(
+        { group: 'account', name: 'userDetail', desc: '用户详情' },
+        { group: 'account', name: 'friendFlags', desc: '好友/拉黑关系' },
+        { group: 'msg', name: 'recentUsedFace', desc: '最近使用的表情' },
+        { group: 'group', name: 'groupAvatarWall', desc: '群头像墙' },
+        { group: 'group', name: 'groupShareCard', desc: '群分享卡片' },
+        { group: 'group', name: 'groupMemberLimit', desc: '群人数上限' },
+        { group: 'group', name: 'groupMsgLimit', desc: '群消息频率' },
+        { group: 'group', name: 'essenceSwitch', desc: '群精华开关' },
+        { group: 'group', name: 'groupMembersV2', desc: '群成员清单 v2' },
+        { group: 'account', name: 'onlineStatusFriends', desc: '好友在线状态' },
+        { group: 'account', name: 'statusAggregation', desc: '在线状态聚合' },
+        { group: 'account', name: 'statusEntrance', desc: '状态入口' },
+        { group: 'account', name: 'statusLikes', desc: '状态点赞通知' },
+        { group: 'account', name: 'collectionUserInfo', desc: '收藏空间' },
+        { group: 'account', name: 'collectionGroups', desc: '收藏分组' },
+        { group: 'account', name: 'collectionItems', desc: '收藏条目' },
+        { group: 'msg', name: 'msgDraft', desc: '读取草稿' },
+        { group: 'msg', name: 'setMsgDraft', desc: '保存草稿' },
+        { group: 'msg', name: 'deleteMsgDraft', desc: '删除草稿' },
+        { group: 'msg', name: 'contactTop', desc: '会话置顶' },
+        { group: 'msg', name: 'markUnread', desc: '标记未读' },
+        { group: 'msg', name: 'msgStorageTime', desc: '群消息保存时长' }
+      )
+      __fl_emit(JSON.stringify({ evt: 'ops-ready', n: META.length }))
+    }
+  } catch (e) {}
+})()
+;
