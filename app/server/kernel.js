@@ -920,6 +920,59 @@ function translate (action, params) {
       return { name: 'markUnread', args: { group_id: p.group_id, user_id: p.user_id, peer_uid: p.peer_uid ?? p.peerUid ?? p.uid, enable: p.enable ?? p.on ?? true } }
     case 'get_group_msg_storage_time':
       return { name: 'msgStorageTime', args: {} }
+    /* ---------- 内核扩展能力：设置 / 主题 / 好友分组 / 最近会话 / 搜索 ---------- */
+    case 'get_setting_need_confirm':
+      return { name: 'settingNeedConfirm', args: {} }
+    case 'get_setting_auto_login':
+      return { name: 'settingAutoLogin', args: {} }
+    case 'get_setting_self_start':
+      return { name: 'settingSelfStart', args: {} }
+    case 'get_file_auto_download':
+      return { name: 'fileAutoDownload', args: {} }
+    case 'get_white_switch_config':
+      return { name: 'whiteSwitchConfig', args: {} }
+    case 'get_qbrowser_switch':
+      return { name: 'qbrowserSwitch', args: {} }
+    case 'get_theme_list':
+      return { name: 'themeList', args: {} }
+    case 'get_theme_packages':
+      return { name: 'themePackages', args: {} }
+    case 'get_template_themes':
+      return { name: 'templateThemes', args: {} }
+    case 'get_theme_history':
+      return { name: 'themeHistory', args: {} }
+    case 'get_followed_public_accounts':
+      return { name: 'followedAccounts', args: {} }
+    case 'get_country_options':
+      return { name: 'countryOptions', args: {} }
+    case 'get_friend_categories':
+      return { name: 'friendCategories', args: {} }
+    case 'get_friend_category':
+      return { name: 'friendCategory', args: { category_id: p.category_id ?? p.id } }
+    case 'get_friend_category_name':
+      return { name: 'friendCategoryName', args: { uid: p.peer_uid ?? p.peerUid ?? p.uid, user_id: p.user_id } }
+    case 'get_add_friend_blocked_list':
+      return { name: 'addFriendBlockedList', args: {} }
+    case 'get_recent_contacts':
+      return { name: 'kernelRecentContacts', args: {} }
+    case 'get_auto_reply_list':
+      return { name: 'autoReplyList', args: {} }
+    case 'get_recent_used_emoji':
+      return { name: 'recentUsedEmoji', args: {} }
+    case 'get_hidden_sessions':
+      return { name: 'hiddenSessions', args: {} }
+    case 'get_cur_hidden_session':
+      return { name: 'curHiddenSession', args: {} }
+    case 'get_group_pay_to_join':
+      return { name: 'groupPayToJoin', args: { group_id: String(p.group_id ?? p.id ?? '') } }
+    case 'get_group_tag_records':
+      return { name: 'groupTagRecords', args: { group_id: String(p.group_id ?? p.id ?? '') } }
+    case 'get_group_banner_switch':
+      return { name: 'groupBannerSwitch', args: {} }
+    case 'get_search_history':
+      return { name: 'searchHistory', args: {} }
+    case 'get_search_functions':
+      return { name: 'searchFunctions', args: {} }
     case 'apiGw':
       return { name: 'apiGw', args: { service: String(p.service ?? ''), method: String(p.method ?? ''), hex: String(p.hex ?? p.body_hex ?? '') } }
     case 'groupMembersOidb':

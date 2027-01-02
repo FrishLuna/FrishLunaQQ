@@ -3949,6 +3949,14 @@ export const SUPPORTED_ACTIONS = [
   'get_status_entrance', 'get_status_likes', 'get_collection_user_info', 'get_collection_groups',
   'get_collection_items', 'get_msg_draft', 'set_msg_draft', 'delete_msg_draft',
   'set_contact_top', 'set_mark_unread',
+  /* 内核扩展能力：设置 / 主题 / 好友分组 / 最近会话 / 搜索 */
+  'get_setting_need_confirm', 'get_setting_auto_login', 'get_setting_self_start', 'get_file_auto_download',
+  'get_white_switch_config', 'get_qbrowser_switch', 'get_theme_list', 'get_theme_packages',
+  'get_template_themes', 'get_theme_history', 'get_followed_public_accounts', 'get_country_options',
+  'get_friend_categories', 'get_friend_category', 'get_friend_category_name', 'get_add_friend_blocked_list',
+  'get_recent_contacts', 'get_auto_reply_list', 'get_recent_used_emoji', 'get_hidden_sessions',
+  'get_cur_hidden_session', 'get_group_pay_to_join', 'get_group_tag_records', 'get_group_banner_switch',
+  'get_search_history', 'get_search_functions',
   /* OneBot v12 口径别名（v11 名不变） */
   'send_message', 'delete_message', 'get_self_info', 'leave_group', 'get_version']
 

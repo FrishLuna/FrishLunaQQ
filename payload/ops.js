@@ -3690,3 +3690,319 @@
   } catch (e) {}
 })()
 ;
+
+/* ================= 内核扩展能力：设置 / 主题 / 好友分组 / 最近会话 / 搜索 ================= */
+;(function () {
+  var OPS = globalThis.__fl_ops
+  if (!OPS) return
+
+  function svc (name) {
+    var s = globalThis.__fl_session
+    if (!s) throw new Error('QQ 尚未登录完成，请稍后重试')
+    var f = s[name]
+    if (typeof f !== 'function') throw new Error('当前 QQ 版本缺少 ' + name)
+    var r = f.call(s)
+    if (!r) throw new Error('QQ 服务尚未就绪，请稍后重试')
+    return r
+  }
+
+  function json (o) { return JSON.stringify(o === undefined ? null : o) }
+
+  function failIf (r, label) {
+    if (r && typeof r === 'object') {
+      if (typeof r.result === 'number' && r.result !== 0) throw new Error(label + '失败：' + (r.errMsg || r.result))
+      if (typeof r.errCode === 'number' && r.errCode !== 0) throw new Error(label + '失败：' + (r.errMsg || r.errCode))
+    }
+    return r
+  }
+
+  function gidOf (a) {
+    a = a || {}
+    var g = String((a.group_id !== undefined && a.group_id !== null && a.group_id !== '') ? a.group_id : (a.id || ''))
+    if (!g) throw new Error('需要群号')
+    return g
+  }
+
+  /* ---------- 设置 ---------- */
+
+  OPS.settingNeedConfirm = function () {
+    var r = failIf(svc('getSettingService').getNeedConfirmSwitch(), '免密确认开关')
+    var info = (r && r.info) || {}
+    return json({ trusted_device: Number(info.trustedDeviceState) || 0, need_confirm: Number(info.needConfirmState) || 0 })
+  }
+
+  OPS.settingAutoLogin = function () {
+    var r = failIf(svc('getSettingService').getAutoLoginSwitch(), '自动登录开关')
+    return json({ enabled: !!(r && r.state) })
+  }
+
+  OPS.settingSelfStart = function () {
+    var r = svc('getSettingService').getSelfStartSwitch()
+    return json({ enabled: !!(r === true || (r && r.state)) })
+  }
+
+  OPS.fileAutoDownload = function () {
+    var r = failIf(svc('getSettingService').getFileAutoDownloadConfig(), '文件自动下载配置')
+    var c = (r && r.config) || {}
+    return json({
+      enable_size_rule: !!c.enableSizeRule,
+      max_file_size_mb: String(c.maxFileSizeMb || ''),
+      buddy_uids: Array.isArray(c.buddyUids) ? c.buddyUids : [],
+      enable_viewed_on_other_devices: !!c.enableViewedOnOtherDevices
+    })
+  }
+
+  OPS.whiteSwitchConfig = function () {
+    var r = svc('getSettingService').getWhiteSwitchConfig()
+    return json(r || {})
+  }
+
+  /* 该接口 result=1 但 state 有效，不能按 result 判失败 */
+  OPS.qbrowserSwitch = function () {
+    var r = svc('getSettingService').getQQBrowserSwitchFromQldQQ()
+    return json({ enabled: !!(r && r.state) })
+  }
+
+  /* ---------- 主题 ---------- */
+
+  OPS.themeList = function () {
+    var r = svc('getSkinService').getSystemThemeList()
+    var arr = (r && r.systemThemeInfoList) || []
+    return json(arr.map(function (t) {
+      return {
+        theme_id: Number(t.themeId) || 0,
+        name: String(t.themeName || ''),
+        desc: String(t.themeDesc || ''),
+        requirement: Number(t.requirement) || 0,
+        preview: String(t.themePreviewLight || '')
+      }
+    }))
+  }
+
+  OPS.themePackages = function () {
+    var r = svc('getSkinService').getSystemThemePackageList()
+    var arr = (r && r.systemThemePackageList) || []
+    return json(arr.map(function (p) {
+      return {
+        package_id: Number(p.packageId) || 0,
+        name: String(p.packageName || ''),
+        slogan: String(p.packageSlogan || ''),
+        themes: (p.themeList || []).map(function (t) {
+          return { theme_id: Number(t.themeId) || 0, name: String(t.themeName || '') }
+        })
+      }
+    }))
+  }
+
+  OPS.templateThemes = function () {
+    var r = svc('getSkinService').getTemplateThemeList()
+    var arr = (r && r.templateInfoList) || []
+    return json(arr.map(function (t) {
+      return {
+        theme_id: Number(t.themeId) || 0,
+        name: String(t.templateName || ''),
+        desc: String(t.templateDesc || ''),
+        requirement: Number(t.requirement) || 0,
+        variants: (t.themeList || []).map(function (v) { return String(v.themeName || '') })
+      }
+    }))
+  }
+
+  OPS.themeHistory = function () {
+    var r = svc('getSkinService').getThemeHistory()
+    return json((r && r.themeList) || [])
+  }
+
+  /* ---------- 账号 / 好友 ---------- */
+
+  OPS.followedAccounts = function () {
+    var r = svc('getPublicAccountService').getFollowList()
+    var arr = (r && r.follow_list) || []
+    return json(arr.map(function (a) {
+      return { uid: String(a.uid || ''), uin: String(a.uin || ''), name: String(a.name || '') }
+    }))
+  }
+
+  OPS.countryOptions = function () {
+    var r = svc('getProfileService').enumCountryOptions()
+    return json(Array.isArray(r) ? r : [])
+  }
+
+  function catRow (c) {
+    if (!c) return null
+    return {
+      category_id: Number(c.categoryId ?? c.categroyId) || 0,
+      name: String(c.categroyName || c.categoryName || ''),
+      member_count: Number(c.categroyMbCount ?? c.memberCount) || 0,
+      online_count: Number(c.onlineCount) || 0,
+      members: Array.isArray(c.buddyUids) ? c.buddyUids : (Array.isArray(c.buddyList) ? c.buddyList : [])
+    }
+  }
+
+  OPS.friendCategories = function () {
+    var r = svc('getBuddyService').getBuddyListFromCache(0, 500)
+    var arr = Array.isArray(r) ? r : []
+    return json(arr.map(catRow).filter(Boolean))
+  }
+
+  OPS.friendCategory = function (a) {
+    a = a || {}
+    var raw = a.category_id !== undefined ? a.category_id : a.id
+    var id = Number(raw === undefined || raw === null || raw === '' ? 0 : raw)
+    var r = svc('getBuddyService').getCategoryById(id)
+    var row = catRow(r)
+    if (!row) throw new Error('没有这个好友分组')
+    return json(row)
+  }
+
+  OPS.friendCategoryName = function (a) {
+    a = a || {}
+    var uid = String(a.peer_uid || a.peerUid || a.uid || '')
+    if (!/^u_/.test(uid)) {
+      var uin = String(a.user_id || a.uin || '')
+      var hit = (globalThis.__fl_uidmap || {})[uin]
+      if (/^u_/.test(String(hit || ''))) uid = String(hit)
+    }
+    if (!/^u_/.test(uid)) throw new Error('需要账号标识 uid（u_ 开头），或已缓存的好友 QQ 号')
+    var r = svc('getBuddyService').getCategoryNameWithUid(uid)
+    var name = typeof r === 'string' ? r : String((r && r.name) || '')
+    if (!name) throw new Error('没查到该好友所在分组')
+    return json({ uid: uid, category: name })
+  }
+
+  OPS.addFriendBlockedList = function () {
+    var r = svc('getBuddyService').getAddFriendBlockedList(0, function () {})
+    return json({ blocked: (r && r.blockedList) || [] })
+  }
+
+  /* ---------- 最近会话 / 表情 ---------- */
+
+  OPS.kernelRecentContacts = function () {
+    var r = failIf(svc('getRecentContactService').getRecentContactInfos(), '最近会话')
+    var arr = (r && r.relation) || []
+    return json(arr.slice(0, 50).map(function (c) {
+      return {
+        id: String(c.id ?? ''),
+        chat_type: Number(c.chatType) || 0,
+        peer_uid: String(c.peerUid || ''),
+        peer_uin: String(c.peerUin || ''),
+        sender_uid: String(c.senderUid || ''),
+        sender_uin: String(c.senderUin || ''),
+        msg_seq: String(c.msgSeq ?? ''),
+        sort_field: String(c.sortField ?? '')
+      }
+    }))
+  }
+
+  OPS.autoReplyList = function () {
+    var r = failIf(svc('getMsgService').getAutoReplyTextList(), '自动回复列表')
+    var arr = (r && r.autoReplyList) || []
+    return json(arr.map(function (t) {
+      var text = ''
+      ;(t.content || []).forEach(function (el) {
+        if (el && el.textElement) text += String(el.textElement.content || '')
+      })
+      return { text: text, elements: Array.isArray(t.content) ? t.content.length : 0 }
+    }))
+  }
+
+  OPS.recentUsedEmoji = function () {
+    var r = failIf(svc('getMsgService').getRecentUseEmojiList(), '最近使用表情')
+    var arr = (r && r.emojiInfoList) || []
+    return json(arr.map(function (e) {
+      return { emoji_id: String(e.emojiId || ''), emoji_type: Number(e.emojiType) || 0, used_count: Number(e.usedCount) || 0 }
+    }))
+  }
+
+  OPS.hiddenSessions = function () {
+    var r = failIf(svc('getMsgService').getRecentHiddenSesionList(), '隐藏会话')
+    return json((r && r.sessionList) || [])
+  }
+
+  OPS.curHiddenSession = function () {
+    var r = failIf(svc('getMsgService').getCurHiddenSession(), '当前隐藏会话')
+    return json((r && r.sessionList) || [])
+  }
+
+  /* ---------- 群扩展 ---------- */
+
+  OPS.groupPayToJoin = function (a) {
+    var gid = gidOf(a)
+    var r = failIf(svc('getGroupService').getGroupPayToJoinStatus(gid), '付费加群状态')
+    var d = (r && r.result) || {}
+    return json({
+      group_id: String(d.groupCode || gid),
+      privilege_flag: Number(d.appPrivilegeFlag) || 0,
+      money_for_add_group: Number(d.moneyForAddGroup) || 0
+    })
+  }
+
+  OPS.groupTagRecords = function (a) {
+    var gid = gidOf(a)
+    var r = failIf(svc('getGroupService').getGroupTagRecords(gid), '群标签记录')
+    var d = (r && r.result) || {}
+    return json({ group_id: String(d.groupCode || gid), records: d.tagRecords || [] })
+  }
+
+  OPS.groupBannerSwitch = function () {
+    var r = svc('getGroupService').getGroupTopBannerUnitedConfigSwitch()
+    return json({ enabled: !!(r && r.switchStatus) })
+  }
+
+  /* ---------- 搜索 ---------- */
+
+  OPS.searchHistory = function () {
+    var r = svc('getSearchService').loadSearchHistory()
+    if (r && typeof r.result === 'number' && r.result !== 0) throw new Error('读取搜索历史失败：' + (r.errMsg || r.result))
+    var arr = (r && r.items) || []
+    return json(arr.slice(0, 50).map(function (h) {
+      var words = String(h.keyWord || h.keyword || h.word || '')
+      var groups = (h.groupInfos || []).map(function (g) {
+        return String((g.groupInfo && g.groupInfo.groupCode) || g.groupCode || '')
+      }).filter(function (x) { return x && x !== '0' })
+      var contacts = (h.contactList || []).map(function (c) { return String(c.uid || c.uin || '') }).filter(Boolean)
+      return { id: Number(h.searchHistoryId) || 0, type: Number(h.type) || 0, keyword: words, groups: groups, contacts: contacts }
+    }))
+  }
+
+  OPS.searchFunctions = function () {
+    var r = svc('getSearchService').getAllFunction()
+    var list = (r && r.result && r.result.functionItemList) || []
+    return json(list.map(function (f) { return { fid: Number(f.fid) || 0, name: String(f.name || '') } }))
+  }
+
+  try {
+    var META = globalThis.__fl_ops_meta
+    if (META && META.push) {
+      META.push(
+        { group: 'account', name: 'settingNeedConfirm', desc: '免密确认开关' },
+        { group: 'account', name: 'settingAutoLogin', desc: '自动登录开关' },
+        { group: 'account', name: 'settingSelfStart', desc: '开机自启开关' },
+        { group: 'account', name: 'fileAutoDownload', desc: '文件自动下载配置' },
+        { group: 'account', name: 'whiteSwitchConfig', desc: '白名单开关配置' },
+        { group: 'account', name: 'qbrowserSwitch', desc: '内置浏览器开关' },
+        { group: 'account', name: 'themeList', desc: '系统主题列表' },
+        { group: 'account', name: 'themePackages', desc: '主题包列表' },
+        { group: 'account', name: 'templateThemes', desc: '模板主题列表' },
+        { group: 'account', name: 'themeHistory', desc: '主题历史' },
+        { group: 'account', name: 'followedAccounts', desc: '关注的公众号' },
+        { group: 'account', name: 'countryOptions', desc: '国家地区选项' },
+        { group: 'account', name: 'friendCategories', desc: '好友分组列表' },
+        { group: 'account', name: 'friendCategory', desc: '单个好友分组' },
+        { group: 'account', name: 'friendCategoryName', desc: '好友所在分组' },
+        { group: 'account', name: 'addFriendBlockedList', desc: '加好友屏蔽名单' },
+        { group: 'msg', name: 'kernelRecentContacts', desc: '最近会话（内核）' },
+        { group: 'msg', name: 'autoReplyList', desc: '自动回复列表' },
+        { group: 'msg', name: 'recentUsedEmoji', desc: '最近使用的表情' },
+        { group: 'msg', name: 'hiddenSessions', desc: '隐藏会话列表' },
+        { group: 'msg', name: 'curHiddenSession', desc: '当前隐藏会话' },
+        { group: 'group', name: 'groupPayToJoin', desc: '付费加群状态' },
+        { group: 'group', name: 'groupTagRecords', desc: '群标签记录' },
+        { group: 'account', name: 'groupBannerSwitch', desc: '群顶部横幅开关' },
+        { group: 'account', name: 'searchHistory', desc: '搜索历史' },
+        { group: 'account', name: 'searchFunctions', desc: '搜索功能入口' }
+      )
+      __fl_emit(JSON.stringify({ evt: 'ops-ready', n: META.length }))
+    }
+  } catch (e) {}
+})()
